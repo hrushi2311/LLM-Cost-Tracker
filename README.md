@@ -2,7 +2,9 @@
 
 A lightweight, self-hosted LLM cost tracker that discovers your agents automatically. One container plus Postgres, any language, no SDK.
 
-> **Status: milestone 6 of 9 (API part).** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard's REST API is in place; the dashboard UI, budget alerts and seeded prices come next. See [SPEC.md](SPEC.md) for the full design and build order.
+> **Status: milestone 6 of 9.** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard (Overview, Agents, Runs, Connect app) runs at http://localhost:8080. Budget alerts and seeded prices come next.
+
+![Overview](docs/screenshots/milestone-6/2-overview.png) See [SPEC.md](SPEC.md) for the full design and build order.
 
 ## Quick start
 
@@ -149,6 +151,17 @@ Streamed responses (server-sent events) are passed to your app chunk by chunk as
 
 If your app disconnects mid-stream, the tracker closes the upstream request too, so the provider stops generating (and billing), and records the call as incomplete with whatever usage it had seen. If the provider sends an error event or drops the connection mid-stream, your app receives exactly that, and the call is recorded as incomplete.
 
+## Dashboard
+
+Open http://localhost:8080 and sign in with `TRACKER_ADMIN_PASSWORD`.
+
+- **Overview:** cost (with the change against the previous period), tokens, requests and runs, with errors and incomplete calls side by side. Also the month's budget with its projection and alert marker, daily cost stacked by agent, cost by model, and agents with their budget use. A banner appears when a new fingerprint agent shows up. Ranges: 7, 14 or 30 days. Export CSV.
+- **Agents:** how each agent was discovered, its models, requests, tokens, cost and budget. Select one for cost by model and the rule that matched it. Rename, merge and set a monthly budget here.
+- **Runs:** recent runs, and for each run its cost, tokens, calls, duration, cost split by agent, and a waterfall of the calls.
+- **Connect app:** the base URL per provider, an agent URL builder that writes the `.env` lines as you type, the run ID header, and the project key. The key is stored only as a hash, so the full key is shown once, when you create or rotate it.
+
+Each agent keeps one colour on every screen; unnamed fingerprint agents are grey. A project with no calls yet shows the Connect steps instead of empty charts. The layout works at phone width.
+
 ## Dashboard API
 
 The dashboard reads everything through `/api/**`. Sign in first; every other call needs the session.
@@ -188,7 +201,8 @@ curl -b jar -H 'X-CSRF-Token: Qm9…' -H 'Content-Type: application/json' -d '{"
 - **Money** is always a decimal string (`"412.86000000"`), never a JSON number. Shares and rates are fractions as strings (`"0.4170"`).
 - **Errors** have one shape: `{"error":{"code":"validation_error","message":"limitUsd must be greater than 0"}}`. Unknown fields in a request body are rejected.
 - **CSRF:** `POST`, `PUT`, `PATCH` and `DELETE` need the token from login in an `X-CSRF-Token` header.
-- **Sessions** last 12 idle hours (7 days at most) and are kept in memory, so a restart signs you out. The cookie is marked `Secure` when the request arrives over HTTPS; behind a TLS-terminating reverse proxy set `SERVER_FORWARD_HEADERS_STRATEGY=native` so the tracker sees the original scheme and client IP.
+- **Sessions** (Spring Security) last 12 idle hours (7 days at most) and are kept in memory, so a restart signs you out. The cookie is marked `Secure` when the browser uses HTTPS.
+- **Behind a reverse proxy** (nginx, Caddy, a load balancer), list it in `TRACKER_TRUSTED_PROXIES`. Only then does the tracker believe `X-Forwarded-For` (so the login limit counts each real client, not the proxy) and `X-Forwarded-Proto` (so the cookie is `Secure` behind TLS termination). Forwarded headers from anyone else are ignored, so a client cannot dodge the login limit by inventing addresses.
 - **Budgets** can be created and edited now; alerts and enforcement arrive in milestone 7.
 
 ### Demo data
@@ -201,6 +215,18 @@ docker compose run --rm app --seed-demo=screenshots --seed-demo-events=100000
 ```
 
 It only ever runs when you pass the flag. Costs use your price table where it has the model, otherwise round placeholder rates that are not real provider prices.
+
+## Checking with real provider keys
+
+`scripts/smoke-test` makes one normal and one streaming call per provider through a running tracker, with your own keys. It reads them only from environment variables, passes them to `curl` on stdin (never on the command line), and never prints them. Each call asks for at most 16 tokens.
+
+```sh
+TRACKER_KEY=trk_... OPENAI_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-... scripts/smoke-test
+# Add TRACKER_ADMIN_PASSWORD=... (and have jq installed) to also print what the tracker recorded.
+# OPENAI_MODEL / ANTHROPIC_MODEL pick the models (defaults: gpt-4o-mini, claude-haiku-5-5).
+```
+
+Leave either provider's key unset to skip it. Never put keys in a file inside this repository.
 
 ## Privacy
 
@@ -232,6 +258,7 @@ Everything is configured through environment variables; see [.env.example](.env.
 | `TRACKER_FINGERPRINT_ENABLED` | `true` | Discover agents from a system-prompt fingerprint |
 | `TRACKER_FINGERPRINT_MASK` | `false` | Mask numbers, UUIDs, ISO dates and emails before fingerprinting |
 | `TRACKER_ACCESS_LOG` | `false` | HTTP access log (project keys in paths are masked) |
+| `TRACKER_TRUSTED_PROXIES` | empty | Reverse proxies (IPs or CIDR ranges) allowed to set `X-Forwarded-For` / `X-Forwarded-Proto` |
 | `TRACKER_TIMEZONE` | `UTC` | Zone for day buckets on the dashboard and for budget periods (use current names such as `Asia/Kolkata`) |
 | `SPRING_DATASOURCE_URL` | `jdbc:postgresql://db:5432/llmtracker` | Point at your own Postgres 16 to run only the `app` service |
 | `SPRING_DATASOURCE_USERNAME` / `_PASSWORD` | `tracker` / required | Database credentials |
@@ -251,6 +278,12 @@ Requires JDK 21 or newer and Docker (tests use Testcontainers for Postgres and M
 ./gradlew :backend:test       # unit, integration and API tests
 ./gradlew :backend:perfTest   # manual: seeds 1M events and times the dashboard API (also the manual "perf" workflow)
 ./gradlew :backend:bootJar    # backend/build/libs/llm-cost-tracker.jar
+
+cd frontend && npm ci
+npm run dev                   # dashboard on http://localhost:5173, calling the tracker on :8080
+npm test                      # Vitest: formatting, URL builder, colours, ranges
+npm run build                 # typecheck + build into frontend/dist (packed into the jar by the next bootJar)
+BASE_URL=http://localhost:8080 TRACKER_ADMIN_PASSWORD=... PROJECT_NAME=demo npx playwright test   # smoke test
 ```
 
 Design choices made during the build are recorded in [docs/DECISIONS.md](docs/DECISIONS.md).
