@@ -31,6 +31,8 @@ import org.springframework.validation.annotation.Validated;
  * @param openaiInjectStreamUsage add stream_options.include_usage to streamed Chat Completions requests that
  *                          do not set stream_options (clients then get one extra final chunk)
  * @param timezone          zone for budget periods and day buckets on the dashboard ({@code TRACKER_TIMEZONE})
+ * @param trustedProxies    reverse proxies (IPs or CIDR ranges, comma separated) whose X-Forwarded-For and
+ *                          X-Forwarded-Proto are believed; empty = trust none
  */
 @Validated
 @ConfigurationProperties(prefix = "tracker")
@@ -50,7 +52,8 @@ public record TrackerProperties(
         @DefaultValue("false") boolean fingerprintMask,
         @DefaultValue("false") boolean accessLog,
         @DefaultValue("true") boolean openaiInjectStreamUsage,
-        @NotNull @DefaultValue("UTC") ZoneId timezone) {
+        @NotNull @DefaultValue("UTC") ZoneId timezone,
+        String trustedProxies) {
 
     @Override
     public String toString() {
@@ -60,6 +63,7 @@ public record TrackerProperties(
                 + ", connectTimeout=" + connectTimeout + ", upstreamTimeout=" + upstreamTimeout
                 + ", maxRequestBody=" + maxRequestBody + ", queueCapacity=" + queueCapacity
                 + ", fingerprintEnabled=" + fingerprintEnabled + ", fingerprintMask=" + fingerprintMask
-                + ", accessLog=" + accessLog + ", openaiInjectStreamUsage=" + openaiInjectStreamUsage + ", timezone=" + timezone + "]";
+                + ", accessLog=" + accessLog + ", openaiInjectStreamUsage=" + openaiInjectStreamUsage + ", timezone=" + timezone
+                + ", trustedProxies=" + trustedProxies + "]";
     }
 }

@@ -24,6 +24,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-security") // approved for milestone 6: admin login, CSRF
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
@@ -69,6 +70,14 @@ springBoot {
     // build-info.properties feeds the version shown by GET /api/status. No timestamp, so builds stay cacheable.
     buildInfo {
         excludes = setOf("time")
+    }
+}
+
+// The dashboard (frontend/, built with `npm run build` or by the Dockerfile's node stage) is served from the jar.
+// When frontend/dist does not exist the jar simply has no UI; the API and proxy work either way.
+tasks.processResources {
+    from(rootProject.file("frontend/dist")) {
+        into("static")
     }
 }
 

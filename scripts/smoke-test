@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Real-provider smoke test: one normal and one streaming call per provider, through a running tracker.
+#
+# Provider keys come ONLY from environment variables, never from files in this repo, and are never printed.
+# They are handed to curl on stdin, so they don't appear in the process list either.
+#
+#   TRACKER_URL            tracker base URL                  (default http://localhost:8080)
+#   TRACKER_KEY            a project key, trk_...            (required)
+#   OPENAI_API_KEY         runs the OpenAI calls when set
+#   ANTHROPIC_API_KEY      runs the Anthropic calls when set
+#   OPENAI_MODEL           default gpt-4o-mini
+#   ANTHROPIC_MODEL        default claude-haiku-5-5
+#   TRACKER_ADMIN_PASSWORD optional: after the calls, sign in and show the recorded run (needs jq)
+#
+# Example:
+#   TRACKER_KEY=trk_... OPENAI_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-... scripts/smoke-test
+#
+# Each call costs a fraction of a cent (max 16 output tokens). Exit status is non-zero if any call fails.
+set -euo pipefail
+
+TRACKER_URL="${TRACKER_URL:-http://localhost:8080}"
+TRACKER_URL="${TRACKER_URL%/}"
+OPENAI_MODEL="${OPENAI_MODEL:-gpt-4o-mini}"
+ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-claude-haiku-5-5}"
+RUN_ID="smoke-$(date -u +%Y%m%dT%H%M%SZ)"
+AGENT="smoke-test"
+PROMPT="Reply with the single word: pong"
+
+if [ -z "${TRACKER_KEY:-}" ]; then
+  echo "Set TRACKER_KEY to a project key (create one in the dashboard or with --create-project)." >&2
+  exit 2
+fi
+if [ -z "${OPENAI_API_KEY:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "Set OPENAI_API_KEY and/or ANTHROPIC_API_KEY in the environment." >&2
+  exit 2
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+# Secret headers, one per line, for curl's "-H @-" (read from stdin).
+tracker_headers() {
+  printf 'X-Tracker-Key: %s\nX-Tracker-Agent: %s\nX-Tracker-Run-Id: %s\n' "$TRACKER_KEY" "$AGENT" "$RUN_ID"
+}
+
+# call <label> <url> <body> <expect-pattern> <extra-header-lines...>
+call() {
+  local label="$1" url="$2" body="$3" expect="$4" headers="$5"
+  local out="$work/$(echo "$label" | tr ' /' '__').out" code
+  code=$(printf '%s' "$headers" | curl -sS -N -o "$out" -w '%{http_code}' -X POST "$url" \
+    -H 'Content-Type: application/json' -H @- --data-binary "$body" || echo "000")
+  local bytes
+  bytes=$(wc -c < "$out" | tr -d ' ')
+  if [ "$code" = "200" ] && grep -q -- "$expect" "$out"; then
+    printf '  ok    %-28s HTTP %s, %s bytes\n' "$label" "$code" "$bytes"
+  else
+    printf '  FAIL  %-28s HTTP %s, %s bytes\n' "$label" "$code" "$bytes"
+    # Show the provider's error message (bodies of failed calls hold no completion text).
+    head -c 400 "$out" | tr -d '\n'; echo
+    failures=$((failures + 1))
+  fi
+}
+
+echo "Tracker $TRACKER_URL · run id $RUN_ID · agent $AGENT"
+
+if [ -n "${OPENAI_API_KEY:-}" ]; then
+  echo "OpenAI ($OPENAI_MODEL)"
+  h="$(tracker_headers; printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY")"
+  call "openai chat" "$TRACKER_URL/proxy/openai/chat/completions" \
+    "{\"model\":\"$OPENAI_MODEL\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT\"}]}" \
+    '"usage"' "$h"
+  # No stream_options: the tracker adds include_usage, so the stream ends with a usage chunk before [DONE].
+  call "openai chat (stream)" "$TRACKER_URL/proxy/openai/chat/completions" \
+    "{\"model\":\"$OPENAI_MODEL\",\"max_tokens\":16,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT\"}]}" \
+    'data: \[DONE\]' "$h"
+else
+  echo "OpenAI: skipped (OPENAI_API_KEY not set)"
+fi
+
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "Anthropic ($ANTHROPIC_MODEL)"
+  h="$(tracker_headers; printf 'x-api-key: %s\nanthropic-version: 2023-06-01\n' "$ANTHROPIC_API_KEY")"
+  call "anthropic messages" "$TRACKER_URL/proxy/anthropic/v1/messages" \
+    "{\"model\":\"$ANTHROPIC_MODEL\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT\"}]}" \
+    '"usage"' "$h"
+  call "anthropic messages (stream)" "$TRACKER_URL/proxy/anthropic/v1/messages" \
+    "{\"model\":\"$ANTHROPIC_MODEL\",\"max_tokens\":16,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT\"}]}" \
+    'message_stop' "$h"
+else
+  echo "Anthropic: skipped (ANTHROPIC_API_KEY not set)"
+fi
+
+# Optional: show what the tracker recorded for this run.
+if [ -n "${TRACKER_ADMIN_PASSWORD:-}" ]; then
+  if ! command -v jq > /dev/null; then
+    echo "Install jq to check the recorded run (skipped)."
+  else
+    sleep 3 # the batch writer flushes every second
+    jar="$work/cookies"
+    csrf=$(printf '{"password":%s}' "$(printf '%s' "$TRACKER_ADMIN_PASSWORD" | jq -Rs .)" \
+      | curl -sS -c "$jar" -H 'Content-Type: application/json' --data-binary @- "$TRACKER_URL/api/auth/login" \
+      | jq -r '.csrfToken // empty')
+    if [ -z "$csrf" ]; then
+      echo "Could not sign in to check the run."
+    else
+      last4="${TRACKER_KEY: -4}"
+      pid=$(curl -sS -b "$jar" "$TRACKER_URL/api/projects" | jq -r --arg l "$last4" '.[] | select(.keyMasked | endswith($l)) | .id' | head -1)
+      echo "Recorded run $RUN_ID:"
+      curl -sS -b "$jar" "$TRACKER_URL/api/projects/$pid/runs/$RUN_ID" | jq -r '
+        if .error then "  not found yet: \(.error.message)" else
+        (.events[] | "  #\(.index) \(.provider) \(.model) streamed=\(.streamed) in=\(.inputTokens) out=\(.outputTokens) cost=\(if .unpriced then "unpriced" else "$" + .costUsd end)\(if .incomplete then " INCOMPLETE" else "" end)"),
+        "  total \(.calls) calls, $\(.costUsd)" end'
+      printf 'X-CSRF-Token: %s\n' "$csrf" | curl -sS -o /dev/null -b "$jar" -H @- -X POST "$TRACKER_URL/api/auth/logout" || true
+    fi
+  fi
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures call(s) failed."
+  exit 1
+fi
+echo "All calls passed through the tracker."
