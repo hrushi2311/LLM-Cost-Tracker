@@ -1,0 +1,86 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const password = process.env.TRACKER_ADMIN_PASSWORD ?? ''
+const projectName = process.env.PROJECT_NAME ?? 'demo'
+const shotDir = process.env.SCREENSHOT_DIR
+
+async function shot(page: Page, name: string) {
+  if (shotDir) {
+    await page.waitForTimeout(400) // let the chart finish its first paint
+    await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true })
+  }
+}
+
+test('signs in and opens each screen', async ({ page }) => {
+  expect(password, 'set TRACKER_ADMIN_PASSWORD').not.toBe('')
+
+  // Login
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await shot(page, '1-login')
+  await page.getByLabel('Password').fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Wrong password.')
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  // Overview of the seeded project
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await page.getByLabel('Project', { exact: true }).selectOption({ label: projectName })
+  await expect(page.getByText('Total cost')).toBeVisible()
+  const kpis = page.getByRole('region', { name: 'Key figures' })
+  await expect(kpis.getByText('Errors', { exact: true })).toBeVisible()
+  await expect(kpis.getByText('Incomplete', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Daily cost by agent' })).toBeVisible()
+  await expect(page.locator('canvas')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Cost by model' })).toBeVisible()
+  await expect(page.getByText('Proxy healthy')).toBeVisible()
+  await shot(page, '2-overview')
+
+  // Agents
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  await nav.getByRole('link', { name: 'Agents' }).click()
+  await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'How it was identified' })).toBeVisible()
+  await expect(page.getByText('Fingerprint', { exact: true }).first()).toBeVisible()
+  await shot(page, '3-agents')
+  await page.getByRole('button', { name: 'Rename' }).click()
+  await expect(page.getByRole('heading', { name: 'Rename agent' })).toBeVisible()
+  await shot(page, '3b-agents-rename')
+  await page.getByRole('button', { name: 'Cancel' }).first().click()
+
+  // Runs
+  await nav.getByRole('link', { name: 'Runs' }).click()
+  await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Run / })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Calls' })).toBeVisible()
+  await shot(page, '4-runs')
+
+  // Connect app
+  await nav.getByRole('link', { name: 'Connect app' }).click()
+  await expect(page.getByRole('heading', { name: 'Connect your app' })).toBeVisible()
+  await page.getByLabel('Agent name').fill('Billing Agent')
+  await expect(page.locator('pre.code').first()).toContainText('/proxy/openai/agent/billing-agent')
+  await shot(page, '5-connect')
+
+  // Phone width: the sidebar stacks above the content
+  await page.setViewportSize({ width: 390, height: 844 })
+  await nav.getByRole('link', { name: 'Overview' }).click()
+  await expect(page.getByText('Total cost')).toBeVisible()
+  await shot(page, '6-overview-phone')
+
+  // A new project: its key is shown once, and Overview shows the Connect steps instead of empty charts
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.getByLabel('Project', { exact: true }).selectOption({ label: '+ New project…' })
+  await expect(page.getByRole('heading', { name: /project/i, level: 1 })).toBeVisible()
+  await page.getByLabel('Project name').fill(`e2e-${Date.now()}`)
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('heading', { name: 'Connect your app' })).toBeVisible()
+  await expect(page.getByText('Copy this key now')).toBeVisible()
+  await page.getByRole('button', { name: 'Reveal' }).click()
+  await expect(page.getByLabel('Project key', { exact: true })).toContainText(/^trk_[0-9A-Za-z]{40,}$/)
+  await nav.getByRole('link', { name: 'Overview' }).click()
+  await expect(page.getByRole('heading', { name: 'No calls recorded yet' })).toBeVisible()
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await shot(page, '7-new-project-empty')
+})

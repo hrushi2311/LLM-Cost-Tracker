@@ -20,6 +20,14 @@ updates:
       # SPEC.md pins Java 21 for the build and runtime images.
       - dependency-name: eclipse-temurin
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    ignore:
+      # vue-tsc does not support TypeScript 7 yet; move together, deliberately.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
