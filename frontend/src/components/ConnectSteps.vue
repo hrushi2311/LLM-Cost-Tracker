@@ -60,18 +60,18 @@ async function rotate() {
       <h2 id="step1"><span class="n">1</span> Project key</h2>
       <div class="key-row">
         <code class="key-field" aria-label="Project key">{{ keyField }}</code>
-        <button type="button" :disabled="!fullKey" :title="fullKey ? '' : 'Only the hash is stored. Rotate to get a new key you can copy.'"
-          @click="showFull = !showFull">{{ showFull && fullKey ? 'Hide' : 'Reveal' }}</button>
-        <button type="button" :disabled="!fullKey" @click="fullKey && copy(fullKey, 'key')">
-          {{ copied === 'key' ? 'Copied' : 'Copy' }}
-        </button>
+        <template v-if="fullKey">
+          <button type="button" @click="showFull = !showFull">{{ showFull ? 'Hide' : 'Reveal' }}</button>
+          <button type="button" @click="copy(fullKey, 'key')">{{ copied === 'key' ? 'Copied' : 'Copy' }}</button>
+        </template>
         <button type="button" class="danger-link" :disabled="rotating" @click="confirmDialog?.showModal()">Rotate</button>
       </div>
       <p class="muted small">
-        Sent as the <code>X-Tracker-Key</code> header. Stored only as a hash<template v-if="!fullKey">, so the full key
-        is shown only once, when it is created or rotated</template>.
+        Sent as the <code>X-Tracker-Key</code> header. Keys are shown once: only a hash is stored, so the full key is
+        available only right after it is created or rotated, in that browser tab.
+        <template v-if="!fullKey">Lost it? Rotate to get a new one.</template>
       </p>
-      <p v-if="fullKey" class="warn small">Copy this key now: it will not be shown again after you leave the page.</p>
+      <p v-if="fullKey" class="warn small">Copy this key now: it will not be shown again after you leave this tab.</p>
       <p v-if="rotateError" class="error-text" role="alert">{{ rotateError }}</p>
     </section>
 

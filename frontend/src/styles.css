@@ -1,5 +1,5 @@
-/* Light theme first. Inter for text, JetBrains Mono for model names, IDs and code (when installed; otherwise the
-   system fonts below), tabular figures for numbers. Text colours meet 4.5:1 on their backgrounds. */
+/* Light theme first. Inter for text, JetBrains Mono for model names, IDs and code (both bundled from @fontsource;
+   the system fonts below are only a fallback while they load), tabular figures for numbers. Text colours meet 4.5:1 on their backgrounds. */
 
 :root {
   --bg: #f5f5f1;
