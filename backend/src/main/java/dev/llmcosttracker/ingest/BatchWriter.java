@@ -2,8 +2,10 @@ package dev.llmcosttracker.ingest;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.llmcosttracker.attribution.AgentDirectory;
 import dev.llmcosttracker.attribution.AgentRef;
 import dev.llmcosttracker.attribution.AgentRepository;
+import dev.llmcosttracker.budget.BudgetTracker;
 import dev.llmcosttracker.pricing.CostCalculator;
 import dev.llmcosttracker.pricing.PriceRepository;
 import dev.llmcosttracker.pricing.PriceTable;
@@ -48,16 +50,20 @@ public class BatchWriter implements SmartLifecycle {
     private final TransactionTemplate tx;
     private final PriceRepository prices;
     private final AgentRepository agents;
+    private final BudgetTracker budgets;
+    private final AgentDirectory directory;
     private volatile boolean running;
     private Thread thread;
 
     public BatchWriter(UsageEventQueue queue, JdbcTemplate jdbc, TransactionTemplate tx, PriceRepository prices,
-            AgentRepository agents) {
+            AgentRepository agents, BudgetTracker budgets, AgentDirectory directory) {
         this.queue = queue;
         this.jdbc = jdbc;
         this.tx = tx;
         this.prices = prices;
         this.agents = agents;
+        this.budgets = budgets;
+        this.directory = directory;
     }
 
     @Override
@@ -125,28 +131,38 @@ public class BatchWriter implements SmartLifecycle {
 
     /**
      * One transaction per batch: resolve each distinct agent reference (alias first, then upsert), insert the
-     * priced events, and move each agent's last_seen forward.
+     * priced events, and move each agent's last_seen forward. After the commit (in the same critical section as
+     * budget reloads) the costs are added to the in-memory budget spend and the affected budgets are checked for
+     * alerts; alert delivery itself is asynchronous. Public for tests that write batches concurrently; in the app
+     * only the writer thread calls it.
      */
-    void write(List<UsageEvent> batch) {
+    public void write(List<UsageEvent> batch) {
         try {
             PriceTable table = prices.load();
             int[] types = {Types.OTHER, Types.OTHER, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR, Types.VARCHAR,
                     Types.INTEGER, Types.INTEGER, Types.INTEGER, Types.INTEGER, Types.INTEGER, Types.NUMERIC,
                     Types.BOOLEAN, Types.BOOLEAN, Types.INTEGER, Types.INTEGER, Types.VARCHAR,
                     Types.TIMESTAMP_WITH_TIMEZONE};
-            tx.executeWithoutResult(s -> {
+            Map<AgentKey, UUID> resolved = new HashMap<>();
+            budgets.recordBatch(() -> tx.execute(s -> {
                 Map<AgentKey, UUID> agentIds = new HashMap<>();
+                List<BudgetTracker.Spent> spent = new ArrayList<>(batch.size());
                 Map<UUID, Instant> lastSeen = new HashMap<>();
                 List<Object[]> rows = new ArrayList<>(batch.size());
                 for (UsageEvent e : batch) {
                     UUID agentId = agentIds.computeIfAbsent(new AgentKey(e.projectId(), e.agent()),
                             k -> agents.resolve(k.projectId(), k.ref(), e.createdAt()));
                     lastSeen.merge(agentId, e.createdAt(), (a, b) -> a.isAfter(b) ? a : b);
-                    rows.add(toRow(e, agentId, cost(table, e)));
+                    BigDecimal cost = cost(table, e);
+                    rows.add(toRow(e, agentId, cost));
+                    spent.add(new BudgetTracker.Spent(e.projectId(), agentId, cost, e.createdAt()));
                 }
                 jdbc.batchUpdate(INSERT, rows, types);
                 agents.touch(lastSeen);
-            });
+                resolved.putAll(agentIds);
+                return spent;
+            }));
+            resolved.forEach((k, id) -> directory.remember(k.projectId(), k.ref(), id));
         } catch (RuntimeException ex) {
             queue.recordDropped(batch.size(), "database unavailable (" + ex.getClass().getSimpleName() + ")");
         }

@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted LLM cost tracker that discovers your agents automatically. One container plus Postgres, any language, no SDK.
 
-> **Status: milestone 6 of 9.** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard (Overview, Agents, Runs, Connect app) runs at http://localhost:8080. Budget alerts and seeded prices come next.
+> **Status: milestone 7 of 9.** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard (Overview, Agents, Runs, Connect app) runs at http://localhost:8080. Budgets alert and can block calls. Seeded prices come next.
 
 ![Overview](docs/screenshots/milestone-6/2-overview.png) See [SPEC.md](SPEC.md) for the full design and build order.
 
@@ -203,7 +203,7 @@ curl -b jar -H 'X-CSRF-Token: Qm9…' -H 'Content-Type: application/json' -d '{"
 - **CSRF:** `POST`, `PUT`, `PATCH` and `DELETE` need the token from login in an `X-CSRF-Token` header.
 - **Sessions** (Spring Security) last 12 idle hours (7 days at most) and are kept in memory, so a restart signs you out. The cookie is marked `Secure` when the browser uses HTTPS.
 - **Behind a reverse proxy** (nginx, Caddy, a load balancer), list it in `TRACKER_TRUSTED_PROXIES`. Only then does the tracker believe `X-Forwarded-For` (so the login limit counts each real client, not the proxy) and `X-Forwarded-Proto` (so the cookie is `Secure` behind TLS termination). Forwarded headers from anyone else are ignored, so a client cannot dodge the login limit by inventing addresses.
-- **Budgets** can be created and edited now; alerts and enforcement arrive in milestone 7.
+- **Budgets:** see [Budgets and alerts](#budgets-and-alerts). `POST /api/alerts/test` sends a sample alert to the webhook and reports the result.
 
 ### Demo data
 
@@ -215,6 +215,16 @@ docker compose run --rm app --seed-demo=screenshots --seed-demo-events=100000
 ```
 
 It only ever runs when you pass the flag. Costs use your price table where it has the model, otherwise round placeholder rates that are not real provider prices.
+
+## Budgets and alerts
+
+Give the whole project, or one agent, a **daily or monthly budget** in USD. Set it from Agents (Set budget) or with `POST /api/projects/{id}/budgets`. Days start at midnight and months on the 1st, in `TRACKER_TIMEZONE`.
+
+- **Alerts:** each budget alerts once when spend reaches its alert percentage (80% by default), and once when it reaches 100%. That's at most two alerts per budget per day or month, however many calls cross the line together. Every alert shows in a banner on the dashboard, is written to the application log, and is sent to `TRACKER_ALERTS_WEBHOOK_URL` if set.
+- **Webhook:** a JSON POST that Slack accepts as-is (its `text` field is the message), plus `project`, `agent`, `period`, `period_start`, `limit_usd`, `spent_usd`, `kind` (`threshold` or `exceeded`) and `budget_id`. A failed delivery is retried 3 times with backoff, then logged. Delivery never delays the proxy or the recording of calls. To check your webhook, use `POST /api/alerts/test`. The webhook URL is never logged, because it usually contains a secret.
+- **Enforcement (optional, per budget):** while an enforced budget is exceeded, the proxy answers **429** before forwarding anything, with `{"error":{"type":"budget_exceeded","message":"…","budget_id":"…"}}`. A project budget covers every call of the project; an agent budget covers that agent's calls, found from the header, the URL path or the system-prompt fingerprint. Calls go through again when the period ends or you raise the limit.
+- **Overshoot:** spend is counted after each call completes (and recorded within about a second). Calls already in flight when a budget is exceeded still go through, so an enforced budget can end up slightly over its limit.
+- **Merging agents** moves the merged agent's budget to the target agent, unless the target already has one for the same period. In that case the target's budget is kept, and the dashboard and API say which budget was dropped.
 
 ## Checking with real provider keys
 
@@ -259,6 +269,7 @@ Everything is configured through environment variables; see [.env.example](.env.
 | `TRACKER_FINGERPRINT_MASK` | `false` | Mask numbers, UUIDs, ISO dates and emails before fingerprinting |
 | `TRACKER_ACCESS_LOG` | `false` | HTTP access log (project keys in paths are masked) |
 | `TRACKER_TRUSTED_PROXIES` | empty | Reverse proxies (IPs or CIDR ranges) allowed to set `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `TRACKER_ALERTS_WEBHOOK_URL` | empty | Slack-compatible webhook for budget alerts (never logged) |
 | `TRACKER_TIMEZONE` | `UTC` | Zone for day buckets on the dashboard and for budget periods (use current names such as `Asia/Kolkata`) |
 | `SPRING_DATASOURCE_URL` | `jdbc:postgresql://db:5432/llmtracker` | Point at your own Postgres 16 to run only the `app` service |
 | `SPRING_DATASOURCE_USERNAME` / `_PASSWORD` | `tracker` / required | Database credentials |

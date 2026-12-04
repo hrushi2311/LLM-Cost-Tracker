@@ -4,12 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, query } from '../api/client'
 import type { Agents, BudgetView, Models, Summary, Timeseries } from '../api/types'
 import AgentName from '../components/AgentName.vue'
+import BudgetCard from '../components/BudgetCard.vue'
 import BudgetMeter from '../components/BudgetMeter.vue'
 import ConnectSteps from '../components/ConnectSteps.vue'
 import CostChart from '../components/CostChart.vue'
 import RangePicker from '../components/RangePicker.vue'
 import {
-  SOURCE_LABELS, agentLabel, change, compact, count, dateRange, limit, money, percent, providerLabel, shortDate,
+  SOURCE_LABELS, agentLabel, change, compact, count, dateRange, money, percent, providerLabel, shortDate,
 } from '../lib/format'
 import { fromDate, parseDays, type RangeDays } from '../lib/range'
 import { colorOf, project, state } from '../state'
@@ -109,11 +110,6 @@ const budgetTitle = computed(() => {
   const month = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' }).format(new Date(b.periodStart + 'T00:00:00Z'))
   return `${month} budget`
 })
-const projectedWidth = computed(() => {
-  const b = projectBudget.value
-  return b ? Math.min(100, (Number(b.projectedUsd) / Number(b.limitUsd)) * 100) : 0
-})
-const usedWidth = computed(() => Math.min(100, Number(projectBudget.value?.usedFraction ?? 0) * 100))
 
 /** Fingerprint agents nobody has named yet that first appeared in this range. */
 const newAgents = computed(() =>
@@ -193,26 +189,8 @@ const topAgents = computed(() =>
         </div>
       </section>
 
-      <section v-if="projectBudget" class="card budget" aria-labelledby="budget-title">
-        <div class="card-head">
-          <h2 id="budget-title">{{ budgetTitle }}</h2>
-          <p class="num"><strong>{{ money(projectBudget.spentUsd) }}</strong> <span class="muted">of {{ limit(projectBudget.limitUsd) }} · {{ percent(projectBudget.usedFraction) }}</span></p>
-        </div>
-        <div class="budget-bar" role="img"
-          :aria-label="`${percent(projectBudget.usedFraction)} used, projected ${money(projectBudget.projectedUsd)}, alert at ${projectBudget.alertPct}%`">
-          <span class="projected" :style="{ width: projectedWidth + '%' }"></span>
-          <span class="used" :style="{ width: usedWidth + '%', background: projectBudget.thresholdReached ? 'var(--warn)' : 'var(--accent)' }"></span>
-          <span class="marker" :style="{ left: projectBudget.alertPct + '%' }"></span>
-        </div>
-        <p class="budget-notes small">
-          <span class="muted">Projected by {{ shortDate(projectBudget.periodEnd + 'T12:00:00Z') }}: <strong class="num">{{ money(projectBudget.projectedUsd) }}</strong></span>
-          <span v-if="projectBudget.exceeded" class="bad">Over budget</span>
-          <span v-else-if="projectBudget.thresholdReached" class="warn">Past the {{ projectBudget.alertPct }}% alert</span>
-          <span v-else-if="projectBudget.projectedAlertDate" class="warn">Crosses the {{ projectBudget.alertPct }}% alert around {{ shortDate(projectBudget.projectedAlertDate + 'T12:00:00Z') }}</span>
-          <span v-else class="muted">Not expected to reach the {{ projectBudget.alertPct }}% alert this period</span>
-          <RouterLink to="/agents">See which agent is driving it</RouterLink>
-        </p>
-      </section>
+      <BudgetCard v-if="projectBudget" class="card" :budget="projectBudget" :title="budgetTitle"
+        :link="{ to: '/agents', text: 'See which agent is driving it' }" />
 
       <section class="card" aria-labelledby="chart-title">
         <div class="card-head">
@@ -286,12 +264,6 @@ const topAgents = computed(() =>
 
 <style scoped>
 .empty-intro { display: grid; gap: 6px; }
-.budget-bar { position: relative; height: 12px; border-radius: 99px; background: var(--soft); overflow: hidden; margin: 4px 0 10px; }
-.budget-bar .projected { position: absolute; inset: 0 auto 0 0;
-  background: repeating-linear-gradient(135deg, #cfe3da 0 6px, #e6f0eb 6px 12px); }
-.budget-bar .used { position: absolute; inset: 0 auto 0 0; border-radius: 99px; }
-.budget-bar .marker { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
-.budget-notes { display: flex; gap: 22px; flex-wrap: wrap; align-items: baseline; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .legend li { display: inline-flex; align-items: center; gap: 6px; }
 .new-agent { margin-top: 14px; background: #f4f3ef; border-radius: 10px; padding: 10px 14px; display: flex; gap: 8px;

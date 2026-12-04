@@ -144,3 +144,8 @@ export function modelSummary(models: (string | null)[], max = 2): { shown: strin
   const cut = names.length <= max + 1 ? names.length : max
   return { shown: names.slice(0, cut), rest: names.slice(cut) }
 }
+
+/** Budget use as a percentage, capped for display: "41%", "0.4%", ">999%". */
+export function used(fraction: string | number | null | undefined): string {
+  return Number(fraction ?? 0) > 9.99 ? '>999%' : percent(fraction)
+}

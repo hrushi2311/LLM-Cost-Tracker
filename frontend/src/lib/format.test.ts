@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentLabel, ago, change, compact, count, dateRange, duration, limit, modelSummary, money, percent } from './format'
+import { agentLabel, ago, change, compact, count, dateRange, duration, limit, modelSummary, money, percent, used } from './format'
 
 describe('money', () => {
   it('shows cents for a dollar or more', () => {
@@ -82,5 +82,13 @@ describe('modelSummary', () => {
   })
   it('shows unknown models as ?', () => {
     expect(modelSummary([null, 'b'])).toEqual({ shown: ['?', 'b'], rest: [] })
+  })
+})
+
+describe('used', () => {
+  it('caps absurd budget use for display', () => {
+    expect(used('0.4100')).toBe('41%')
+    expect(used('2377.6400')).toBe('>999%')
+    expect(used('9.9900')).toBe('999%')
   })
 })

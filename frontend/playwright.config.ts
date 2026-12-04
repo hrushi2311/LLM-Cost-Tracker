@@ -7,7 +7,7 @@ import { defineConfig, devices } from '@playwright/test'
 //   SCREENSHOT_DIR           optional: save a screenshot of each screen there
 export default defineConfig({
   testDir: 'e2e',
-  timeout: 90_000,
+  timeout: 180_000, // one long walk through every screen; slow CI or laptops need the room
   expect: { timeout: 20_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],

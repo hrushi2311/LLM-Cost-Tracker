@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AlertBanner from './components/AlertBanner.vue'
 import SideBar from './components/SideBar.vue'
 import { loadProjects, pollStatus, state } from './state'
 
@@ -43,7 +44,10 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <SideBar />
     <main id="main" class="content" tabindex="-1">
       <p v-if="loadError" class="error-banner" role="alert">Could not load projects: {{ loadError }}</p>
-      <RouterView v-else-if="ready" :key="`${state.projectId}`" />
+      <template v-else-if="ready">
+        <AlertBanner />
+        <RouterView :key="`${state.projectId}`" />
+      </template>
       <p v-else class="muted loading">Loading…</p>
     </main>
   </div>

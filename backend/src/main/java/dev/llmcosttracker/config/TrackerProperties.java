@@ -33,6 +33,8 @@ import org.springframework.validation.annotation.Validated;
  * @param timezone          zone for budget periods and day buckets on the dashboard ({@code TRACKER_TIMEZONE})
  * @param trustedProxies    reverse proxies (IPs or CIDR ranges, comma separated) whose X-Forwarded-For and
  *                          X-Forwarded-Proto are believed; empty = trust none
+ * @param alertsWebhookUrl  Slack-compatible webhook for budget alerts ({@code TRACKER_ALERTS_WEBHOOK_URL}); may be
+ *                          null. Never logged in full: webhook URLs usually carry a secret in the path
  */
 @Validated
 @ConfigurationProperties(prefix = "tracker")
@@ -53,7 +55,8 @@ public record TrackerProperties(
         @DefaultValue("false") boolean accessLog,
         @DefaultValue("true") boolean openaiInjectStreamUsage,
         @NotNull @DefaultValue("UTC") ZoneId timezone,
-        String trustedProxies) {
+        String trustedProxies,
+        URI alertsWebhookUrl) {
 
     @Override
     public String toString() {
@@ -64,6 +67,7 @@ public record TrackerProperties(
                 + ", maxRequestBody=" + maxRequestBody + ", queueCapacity=" + queueCapacity
                 + ", fingerprintEnabled=" + fingerprintEnabled + ", fingerprintMask=" + fingerprintMask
                 + ", accessLog=" + accessLog + ", openaiInjectStreamUsage=" + openaiInjectStreamUsage + ", timezone=" + timezone
-                + ", trustedProxies=" + trustedProxies + "]";
+                + ", trustedProxies=" + trustedProxies
+                + ", alertsWebhookUrl=" + (alertsWebhookUrl == null ? "none" : alertsWebhookUrl.getScheme() + "://" + alertsWebhookUrl.getHost() + "/***") + "]";
     }
 }

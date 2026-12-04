@@ -2,7 +2,7 @@
 
 import { computed, reactive } from 'vue'
 import { api, query, setCsrfToken } from './api/client'
-import type { AgentView, Agents, Project, Status } from './api/types'
+import type { AgentView, Agents, AlertView, Project, Status } from './api/types'
 import { agentColors, GREY } from './lib/colors'
 
 const PROJECT_KEY = 'llmct.project'
@@ -14,6 +14,8 @@ export const state = reactive({
   /** Every agent of the project (no date filter), for colours and names. */
   agents: [] as AgentView[],
   status: null as Status | null,
+  /** The project's recent budget alerts (the banner shows those of the running period). */
+  alerts: [] as AlertView[],
   statusError: false,
   /** A full key the admin just created or rotated; shown once, kept only in memory. */
   revealedKey: null as { projectId: string; key: string } | null,
@@ -87,6 +89,9 @@ export async function pollStatus(): Promise<void> {
   try {
     state.status = await api.get<Status>(`/api/status${query({ projectId: state.projectId })}`)
     state.statusError = false
+    if (state.projectId) {
+      state.alerts = await api.get<AlertView[]>(`/api/projects/${state.projectId}/alerts`)
+    }
   } catch {
     state.statusError = true
   }

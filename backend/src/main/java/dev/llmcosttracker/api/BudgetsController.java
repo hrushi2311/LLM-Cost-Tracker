@@ -2,6 +2,7 @@ package dev.llmcosttracker.api;
 
 import dev.llmcosttracker.budget.Budget;
 import dev.llmcosttracker.budget.BudgetRepository;
+import dev.llmcosttracker.budget.BudgetTracker;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -38,11 +39,14 @@ public class BudgetsController {
     private final BudgetRepository budgets;
     private final DashboardController dashboard;
     private final JdbcTemplate jdbc;
+    private final BudgetTracker tracker;
 
-    public BudgetsController(BudgetRepository budgets, DashboardController dashboard, JdbcTemplate jdbc) {
+    public BudgetsController(BudgetRepository budgets, DashboardController dashboard, JdbcTemplate jdbc,
+            BudgetTracker tracker) {
         this.budgets = budgets;
         this.dashboard = dashboard;
         this.jdbc = jdbc;
+        this.tracker = tracker;
     }
 
     @GetMapping
@@ -69,6 +73,7 @@ public class BudgetsController {
             } catch (DuplicateKeyException e) {
                 throw duplicate();
             }
+            tracker.reload(); // enforce and alert from now on, not after the next 60 s reload
             return view(projectId, b.id());
         });
     }
@@ -87,6 +92,7 @@ public class BudgetsController {
             } catch (DuplicateKeyException e) {
                 throw duplicate();
             }
+            tracker.reload();
             return view(projectId, budgetId);
         });
     }
@@ -98,6 +104,7 @@ public class BudgetsController {
             if (!budgets.delete(projectId, budgetId)) {
                 throw ApiException.notFound("Unknown budget");
             }
+            tracker.reload();
             return ResponseEntity.noContent().<Void>build();
         });
     }

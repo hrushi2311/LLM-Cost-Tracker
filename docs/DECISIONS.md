@@ -161,14 +161,14 @@ Choices made where SPEC.md was ambiguous or had to be adapted. Newest last.
   - TypeScript is held at 5.9: TypeScript 7 was just out and `vue-tsc` does not support it yet. Dependabot ignores TypeScript majors.
   - Vue Router is held at 4.6, whose API is long established; 5.x is a new major.
   - No `@types/node`: the Playwright files are not part of the app's typecheck, and Playwright compiles them itself.
-- **Fonts:** CSS stacks start with Inter and JetBrains Mono, then system fonts. Bundling the font files (for example via `@fontsource`) would be a new dependency, so it waits for approval. Without the fonts installed, the dashboard uses the system UI and monospace fonts.
+- **Fonts:** Inter and JetBrains Mono are bundled from `@fontsource/inter` and `@fontsource/jetbrains-mono` (approved after milestone 6). Both are SIL Open Font License 1.1, which allows bundling. Only the Latin subsets of the weights in use are imported (Inter 400/500/600, JetBrains Mono 400/600, about 115 KB of woff2). The licence texts are served at `/licenses/`, and `THIRD_PARTY_NOTICES.md` lists them.
 - **Served from the jar:** Gradle packs `frontend/dist` into `static/` when it exists. The Dockerfile has a `node:22` stage that runs `npm ci && npm run build`. Hash routing (`/#/agents`) means the server only ever serves `index.html` at `/`, with no SPA fallback rules near the proxy's paths.
 - **UI security headers:** dashboard pages (not `/proxy`, `/api` or `/actuator`) get `Content-Security-Policy: default-src 'self'; script-src 'self'; …; frame-ancestors 'none'`, plus `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. A test checks that proxy responses get none of them.
 - **Agent colours:** a fixed 8-colour palette, assigned by first seen, then name, across all of the project's agents, so an agent keeps its colour on every screen and in every range. Unnamed fingerprint agents are grey; naming one gives it a colour. The colours therefore depend on the data, not on the order in the design canvas.
 - **Overview "Requests" tile:** errors (status ≥ 400) and incomplete calls are shown side by side, each with its rate and count.
 - **Ranges:** "last N days" means midnight N−1 days ago in `TRACKER_TIMEZONE`, up to now, so today counts as a day. The Runs list covers the last 30 days.
 - **Empty state:** a project that has never recorded a call (no events in the range and no last event) shows the Connect steps instead of empty charts.
-- **"Reveal" on Connect app:** only the hash of a key is stored, so Reveal and Copy work only for a key just created or rotated in this browser tab. Otherwise they are disabled, with a note explaining why. Rotate asks for confirmation first, because the old key stops working at once.
+- **"Reveal" on Connect app:** only the hash of a key is stored, so the Reveal and Copy buttons appear only while a key just created or rotated is held in that browser tab. Otherwise they are not shown, and a note says that keys are shown once and that rotating gives a new one. Rotate asks for confirmation first, because the old key stops working at once.
 - **Set budget on Agents:** creates or edits the agent's monthly budget through the budgets API. Alerts and enforcement come in milestone 7.
 - **Playwright smoke test (`frontend/e2e`)** runs in CI against the Docker image with `--seed-demo` data. It signs in (after a wrong password), opens Overview, Agents (with the rename dialog), Runs and Connect app, checks the phone layout, then creates a project and checks that its key is shown once and its Overview shows the empty state. It saves a screenshot of each screen as a CI artifact. The screenshots in `docs/screenshots/milestone-6/` come from the same test, run locally against a seeded stack.
 
@@ -179,3 +179,45 @@ Choices made where SPEC.md was ambiguous or had to be adapted. Newest last.
   - *Models:* `OPENAI_MODEL` and `ANTHROPIC_MODEL` choose them; the defaults are small models. Requests are capped at 16 output tokens.
   - *Optional check:* with `TRACKER_ADMIN_PASSWORD` set (and `jq` installed), it signs in and prints the recorded run.
 - **Checked without real keys:** I pointed a tracker container at a local mock serving the test fixtures, and ran the script with fake keys, with and without `jq`. All 4 calls passed. The mock confirmed that the keys arrived unchanged, that no `X-Tracker-*` header reached it, and that `include_usage` was injected only on the OpenAI stream. The run was recorded with 4 events, 2 of them streamed. Running it with real keys is left to whoever holds them.
+
+## Milestone 7 – Budgets and alerts
+
+- **Spend in memory (`BudgetTracker`).** Each budget keeps its current period (start date) and spend.
+  - *Updates:* the batch writer adds each batch's costs right after its transaction commits. The whole state is reloaded from `usage_event` at startup (`ApplicationReadyEvent`) and every 60 s, and right away after any budget change or merge made through the API.
+  - *Exactly-once counting:* the writer's commit plus the in-memory update, and the reload's read plus swap, run under one lock. A batch is therefore counted exactly once: either it committed before the reload read the database, or it is added after the reload. The writer waits for a reload's query (milliseconds to a few hundred at 1M events), which is acceptable once a minute.
+  - *Failures:* a failed reload keeps the current figures and logs a rate-limited warning.
+- **Periods** are the day or month in `TRACKER_TIMEZONE` containing the call's `created_at`.
+  - An event in a later period than a budget's state starts the new period from that event. An event from an earlier period (a late batch) no longer counts in memory. The next reload recomputes from the database anyway.
+  - Enforcement treats a state from a period that has ended as zero spend, so a block lifts at local midnight even before a reload.
+  - Tests use Asia/Kolkata: calls at 23:59 and 00:01 local time land in different days, and on Nov 30 and Dec 1 in different months. This holds in memory, in the reload, and for enforcement, which lifts at 00:00:01 local time.
+- **Alerts, exactly once per budget per period.**
+  - *How:* after each batch, each affected budget is checked. Reaching `alert_pct` inserts a `threshold` row and reaching 100% an `exceeded` row, using `INSERT … ON CONFLICT (budget_id, period_start, kind) DO NOTHING RETURNING`. Only the call whose insert created the row delivers the alert. Several batches crossing at once, other instances, and reloads therefore cannot alert twice.
+  - *Repeat inserts:* an in-memory set of known alerts avoids re-inserting on every later batch.
+  - *Reloads check too:* a budget that is created or lowered below what is already spent alerts at once.
+  - *Proof:* the concurrency test runs 16 threads writing batches at the same instant. It checks one `threshold` and one `exceeded` row per budget (for a project budget and an agent budget) and exactly one webhook delivery per alert.
+  - *Rounding:* `spent_usd` is rounded to cents, as the column holds.
+- **Alert delivery (`AlertNotifier`).**
+  - *Log:* a `WARN` line goes to the application log.
+  - *Webhook:* if `TRACKER_ALERTS_WEBHOOK_URL` is set, a JSON POST with SPEC.md's fields (`text`, `project`, `agent`, `period`, `limit_usd`, `spent_usd`, `kind`), plus `period_start` and `budget_id`. The text uses Slack's `:warning:` emoji code, so it shows as an icon in Slack.
+  - *Retries:* delivery is fire-and-forget on Reactor Netty, retried 3 times with exponential backoff (1 s, 2 s, 4 s, with jitter; capped at 30 s), with a 10 s timeout per attempt, then a `WARN` with the HTTP status or exception class.
+  - *Never blocks the writer:* a test with a webhook that takes 5 s to answer shows the batch write returning in under 2 s.
+  - *Test endpoint:* `POST /api/alerts/test` makes one attempt, with no retries, and returns `{delivered, status, error}`. Without a webhook configured it returns 400 `webhook_not_configured`.
+- **The webhook URL is a secret.** Slack-style URLs carry the token in the path.
+  - The tracker never logs it: logs show the host only, and `TrackerProperties.toString()` masks the path.
+  - A test with Spring's web and Netty loggers at DEBUG caught `WebClient` logging the full request URL. The configured webhook's path and query are now registered with the log redaction filter, which masks them in every log line whichever library writes it.
+- **Enforcement.**
+  - *Where:* in the proxy after the project key is checked and before anything is forwarded, using memory only. If the project has an enforced budget, the request's agent is resolved through `AgentDirectory`: header, path, fingerprint and aliases, in the same order as the batch writer. Then exceeded enforced budgets that apply (the project's own, or that agent's) answer 429.
+  - *Response:* `{"error":{"type":"budget_exceeded","message":"…","budget_id":"…"}}`. It uses `type` rather than the tracker's usual `code` because the spec defines it this way, and because it matches the providers' own error bodies, which the SDKs already parse.
+  - *Scope:* every path of the project is covered, recorded endpoints or not. A blocked call is not recorded, since nothing was sent, but it counts in the `tracker.requests.blocked` metric.
+  - *Overshoot:* spend is counted after calls complete, so calls in flight can push an enforced budget slightly past its limit. The README says so.
+- **`AgentDirectory`** is an in-memory copy of agents and aliases per project. It is reloaded with the spend, updated by the batch writer with every agent it resolves (so a new agent is known after its first batch), and reloaded after merges. An agent the directory doesn't know yet cannot have a budget, so only project budgets can apply to it.
+- **Merging agents keeps budgets.** This replaces the cascade deletion.
+  - Inside the merge transaction, each of the merged agent's budgets (day, month) moves to the target if the target has none for that period. Otherwise the target's budget is kept and the merged one is deleted with the agent.
+  - A moved budget keeps its id and alert history.
+  - `POST /api/agents/{id}/merge` returns the target agent plus `movedBudgets` and `droppedBudgets`, and the Agents screen shows a sentence saying which happened.
+- **Dashboard.**
+  - *Banner:* on every screen, one line per budget with an alert in the running period (exceeded first). It says whether calls are being refused, links to the agent, and can be dismissed for the browser session. It refreshes with the 10 s status poll.
+  - *Budget card:* shared by Overview and the Agents detail panel. It shows spent and limit, a bar with the hatched projection to the period's end and the alert marker, and either "Expected to cross the 80% alert around Nov 27", "Past the alert" or "Over budget". Enforced budgets carry an "Enforced" or "Blocking calls" badge.
+  - *Set budget* has a "Block calls once the budget is exceeded" option.
+  - *Spend figures:* the dashboard keeps reading spend from the database (exact, at any time), not from the in-memory copy, which only drives alerts and enforcement.
+- **Test infrastructure:** the shared Postgres test container gets up to 3 minutes to start, instead of Testcontainers' 60 s default, after a slow Docker host timed out locally.

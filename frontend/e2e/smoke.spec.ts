@@ -49,6 +49,19 @@ test('signs in and opens each screen', async ({ page }) => {
   await shot(page, '3b-agents-rename')
   await page.getByRole('button', { name: 'Cancel' }).first().click()
 
+  // Budgets: a tiny enforced monthly budget is exceeded at once, so an alert fires and shows in the banner.
+  await page.getByRole('button', { name: 'Set budget' }).click()
+  await page.getByLabel('Limit (USD per month)').fill('0.01')
+  await page.getByLabel(/Block calls once the budget is exceeded/).check()
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('heading', { name: /^Monthly budget for/ })).toBeHidden() // saved
+  const banner = page.getByRole('region', { name: 'Budget alerts' })
+  await expect(banner.getByText(/exceeded its \$0\.01 monthly budget/).first()).toBeVisible()
+  await expect(banner.getByText(/refused with 429/).first()).toBeVisible()
+  await expect(page.getByText('Blocking calls').first()).toBeVisible()
+  await expect(page.getByText('Over budget: calls are refused').first()).toBeVisible()
+  await shot(page, '3c-agents-budget-alert')
+
   // Runs
   await nav.getByRole('link', { name: 'Runs' }).click()
   await expect(page.getByRole('heading', { name: 'Recent runs' })).toBeVisible()
@@ -59,6 +72,9 @@ test('signs in and opens each screen', async ({ page }) => {
   // Connect app
   await nav.getByRole('link', { name: 'Connect app' }).click()
   await expect(page.getByRole('heading', { name: 'Connect your app' })).toBeVisible()
+  // The seeded project's key was shown once, at creation, in another process: no Reveal here.
+  await expect(page.getByRole('button', { name: 'Reveal' })).toHaveCount(0)
+  await expect(page.getByText('Keys are shown once')).toBeVisible()
   await page.getByLabel('Agent name').fill('Billing Agent')
   await expect(page.locator('pre.code').first()).toContainText('/proxy/openai/agent/billing-agent')
   await shot(page, '5-connect')

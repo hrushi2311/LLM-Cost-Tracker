@@ -204,3 +204,19 @@ export interface Status {
 export interface ApiErrorBody {
   error: { code: string; message: string }
 }
+
+export interface AlertView {
+  id: number
+  budgetId: string
+  agentId: string | null
+  agentName: string | null
+  agentDisplayName: string | null
+  period: 'day' | 'month'
+  periodStart: string
+  kind: 'threshold' | 'exceeded'
+  spentUsd: string
+  limitUsd: string
+  alertPct: number
+  enforce: boolean
+  createdAt: string
+}

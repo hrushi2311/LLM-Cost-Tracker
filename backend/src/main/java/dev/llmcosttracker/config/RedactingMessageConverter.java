@@ -26,6 +26,16 @@ public class RedactingMessageConverter extends MessageConverter {
             "(?i)(\\b(?:password|passwd|secret|x-csrf-token|csrf_?token)\\b[\"']?\\s*[:=]\\s*[\"']?)[^\"'&,\\]}\\r\\n]*");
     private static final Pattern PATH_KEY = Pattern.compile("(/proxy/k/)[^/?#\\s\"']+");
 
+    /** Configured secrets with no recognisable shape (e.g. a webhook URL's path), masked wherever they appear. */
+    private static final java.util.Set<String> SECRETS = new java.util.concurrent.CopyOnWriteArraySet<>();
+
+    /** Registers a secret value to mask in every log line (ignored if shorter than 8 characters). */
+    public static void registerSecret(String secret) {
+        if (secret != null && secret.length() >= 8) {
+            SECRETS.add(secret);
+        }
+    }
+
     @Override
     public String convert(ILoggingEvent event) {
         return redact(super.convert(event));
@@ -35,7 +45,11 @@ public class RedactingMessageConverter extends MessageConverter {
         if (message == null || message.isEmpty()) {
             return message;
         }
-        String out = redactPathKey(message);
+        String out = message;
+        for (String secret : SECRETS) {
+            out = out.replace(secret, MASK);
+        }
+        out = redactPathKey(out);
         out = replace(PASSWORD, out, m -> m.group(1) + MASK);
         out = replace(HEADER_VALUE, out, m -> m.group(1) + (m.group(2) != null ? m.group(2) : "") + MASK);
         out = replace(BEARER, out, m -> m.group(1) + MASK);

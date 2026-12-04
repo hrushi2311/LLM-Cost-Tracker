@@ -7,7 +7,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 /** One Postgres 16 container shared by every integration test that extends this class (started once per JVM). */
 public abstract class PostgresIntegrationTest {
 
-    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16");
+    // A slow or busy Docker host can take more than the default 60 s to start Postgres.
+    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
+            .withStartupTimeout(java.time.Duration.ofMinutes(3));
 
     static {
         POSTGRES.start();

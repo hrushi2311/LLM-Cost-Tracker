@@ -6,9 +6,10 @@ import type { AgentView, Agents, BudgetView } from '../api/types'
 import AgentName from '../components/AgentName.vue'
 import BudgetMeter from '../components/BudgetMeter.vue'
 import RangePicker from '../components/RangePicker.vue'
-import { SOURCE_LABELS, agentLabel, compact, modelSummary, count, dateRange, dateTime, limit, money, percent } from '../lib/format'
+import { SOURCE_LABELS, agentLabel, compact, modelSummary, count, dateRange, dateTime, limit, money, percent, used } from '../lib/format'
 import { fromDate, parseDays, type RangeDays } from '../lib/range'
-import { colorOf, loadAgents, state } from '../state'
+import { colorOf, loadAgents, pollStatus, state } from '../state'
+import BudgetCard from '../components/BudgetCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -87,6 +88,8 @@ async function saveRename() {
 const mergeDialog = ref<HTMLDialogElement | null>(null)
 const mergeInto = ref('')
 const mergeError = ref('')
+/** What the last merge did with the merged agent's budgets, shown above the detail panel. */
+const mergeNotice = ref('')
 const mergeTargets = computed(() => (data.value?.agents ?? []).filter((a) => a.id !== selectedId.value))
 function openMerge() {
   mergeInto.value = mergeTargets.value[0]?.id ?? ''
@@ -96,9 +99,21 @@ function openMerge() {
 async function saveMerge() {
   if (!selected.value || !mergeInto.value) return
   try {
-    await api.post(`/api/agents/${selected.value.id}/merge`, { intoAgentId: mergeInto.value })
-    mergeDialog.value?.close()
+    const fromName = agentLabel(selected.value)
     const into = mergeInto.value
+    const intoAgent = data.value?.agents.find((a) => a.id === into)
+    const intoName = intoAgent ? agentLabel(intoAgent) : 'the target'
+    type Ref = { period: string; limitUsd: string }
+    const res = await api.post<{ movedBudgets: Ref[]; droppedBudgets: Ref[] }>(
+      `/api/agents/${selected.value.id}/merge`, { intoAgentId: into })
+    mergeDialog.value?.close()
+    const per = (b: Ref) => `${limit(b.limitUsd)} ${b.period === 'day' ? 'daily' : 'monthly'}`
+    const parts = [`Merged ${fromName} into ${intoName}.`]
+    for (const b of res.movedBudgets) parts.push(`Its ${per(b)} budget now applies to ${intoName}.`)
+    for (const b of res.droppedBudgets) {
+      parts.push(`Its ${per(b)} budget was dropped, because ${intoName} already has a ${b.period === 'day' ? 'daily' : 'monthly'} budget, which is kept.`)
+    }
+    mergeNotice.value = parts.join(' ')
     await Promise.all([load(), loadAgents()])
     await router.replace({ name: 'agents', params: { agentId: into }, query: route.query })
   } catch (e) {
@@ -110,11 +125,13 @@ async function saveMerge() {
 const budgetDialog = ref<HTMLDialogElement | null>(null)
 const budgetLimit = ref('')
 const budgetAlert = ref(80)
+const budgetEnforce = ref(false)
 const budgetError = ref('')
 function openBudget() {
   const b = selected.value ? monthly(selected.value) : null
   budgetLimit.value = b ? b.limitUsd : ''
   budgetAlert.value = b ? b.alertPct : 80
+  budgetEnforce.value = b ? b.enforce : false
   budgetError.value = ''
   budgetDialog.value?.showModal()
 }
@@ -122,7 +139,7 @@ async function saveBudget() {
   if (!selected.value || !state.projectId) return
   const existing = monthly(selected.value)
   const body = { agentId: selected.value.id, period: existing?.period ?? 'month', limitUsd: budgetLimit.value,
-    alertPct: budgetAlert.value, enforce: existing?.enforce ?? false }
+    alertPct: budgetAlert.value, enforce: budgetEnforce.value }
   try {
     if (existing) {
       await api.put(`/api/projects/${state.projectId}/budgets/${existing.id}`, body)
@@ -130,7 +147,7 @@ async function saveBudget() {
       await api.post(`/api/projects/${state.projectId}/budgets`, body)
     }
     budgetDialog.value?.close()
-    await load()
+    await Promise.all([load(), pollStatus()]) // a lower limit can raise an alert at once
   } catch (e) {
     budgetError.value = (e as Error).message
   }
@@ -201,6 +218,9 @@ onMounted(async () => {
       </div>
     </section>
 
+    <p v-if="mergeNotice" class="notice small" role="status">
+      {{ mergeNotice }} <button type="button" class="link" @click="mergeNotice = ''">Dismiss</button>
+    </p>
     <section v-if="selected" class="card detail" aria-labelledby="detail-title">
       <div class="detail-head">
         <div>
@@ -244,13 +264,15 @@ onMounted(async () => {
             <dt>Budget</dt>
             <dd :class="{ warn: monthly(selected)?.thresholdReached }">
               <template v-if="monthly(selected)">
-                {{ percent(monthly(selected)!.usedFraction) }} of {{ limit(monthly(selected)!.limitUsd) }} · alert at {{ monthly(selected)!.alertPct }}%
+                {{ used(monthly(selected)!.usedFraction) }} of {{ limit(monthly(selected)!.limitUsd) }} · alert at {{ monthly(selected)!.alertPct }}%
               </template>
               <template v-else>None</template>
             </dd>
           </dl>
         </div>
       </div>
+      <BudgetCard v-for="b in selected.budgets" :key="b.id" class="budget-box" :budget="b"
+        :title="`${b.period === 'day' ? 'Daily' : 'Monthly'} budget`" />
     </section>
 
     <dialog ref="renameDialog" aria-labelledby="rename-title">
@@ -274,7 +296,8 @@ onMounted(async () => {
       <form method="dialog" @submit.prevent="saveMerge">
         <h2 id="merge-title">Merge {{ selected ? agentLabel(selected) : '' }} into…</h2>
         <p class="muted small">Its calls move to the agent you choose, and future calls that would have matched it go
-          there too. It is then deleted. This cannot be undone.</p>
+          there too. Its budgets move as well, unless the target already has one for the same period (the target's is
+          kept). It is then deleted. This cannot be undone.</p>
         <div class="field">
           <label for="merge-select">Merge into</label>
           <select id="merge-select" v-model="mergeInto">
@@ -299,8 +322,14 @@ onMounted(async () => {
         <div class="field">
           <label for="budget-alert">Alert at (% of the limit)</label>
           <input id="budget-alert" v-model.number="budgetAlert" type="number" min="1" max="100" required />
-          <p v-if="budgetError" class="error-text" role="alert">{{ budgetError }}</p>
         </div>
+        <div class="field check">
+          <input id="budget-enforce" v-model="budgetEnforce" type="checkbox" />
+          <label for="budget-enforce">Block calls once the budget is exceeded
+            <span class="muted small">The proxy answers 429 instead of forwarding, until the month ends or you
+              raise the limit. A few calls already in flight may still go slightly over.</span></label>
+        </div>
+        <p v-if="budgetError" class="error-text" role="alert">{{ budgetError }}</p>
         <div class="actions">
           <button type="button" @click="budgetDialog?.close()">Cancel</button>
           <button type="submit" class="primary">Save budget</button>
@@ -311,6 +340,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.budget-box { border-top: 1px solid var(--line); padding-top: 16px; }
+.check { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; }
+.check input { margin-top: 3px; }
+.check label { font-weight: 500; display: grid; gap: 2px; }
+.notice { margin-top: 16px; background: var(--accent-soft); color: #0b4f3f; padding: 10px 14px; border-radius: 10px; }
 .search { width: 220px; }
 .range { margin: -12px 0 12px; }
 .flush { padding: 4px 8px; }

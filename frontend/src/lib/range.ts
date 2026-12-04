@@ -19,3 +19,9 @@ export function parseDays(value: unknown, fallback: RangeDays = 14): RangeDays {
   const n = Number(value)
   return (RANGE_CHOICES as readonly number[]).includes(n) ? (n as RangeDays) : fallback
 }
+
+/** True if an alert belongs to the budget period that is running now (in the tracker's zone). */
+export function isCurrentPeriod(period: 'day' | 'month', periodStart: string, tz: string, now: Date = new Date()): boolean {
+  const today = todayIn(tz, now)
+  return periodStart === (period === 'day' ? today : today.slice(0, 8) + '01')
+}

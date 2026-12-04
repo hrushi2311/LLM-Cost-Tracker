@@ -2,7 +2,9 @@ package dev.llmcosttracker.proxy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.llmcosttracker.attribution.AgentDirectory;
 import dev.llmcosttracker.attribution.Fingerprinter;
+import dev.llmcosttracker.budget.BudgetTracker;
 import dev.llmcosttracker.attribution.RequestAttribution;
 import dev.llmcosttracker.auth.ProjectKeyService;
 import dev.llmcosttracker.config.TrackerProperties;
@@ -57,15 +59,23 @@ public class ProxyService {
     private final UsageEventQueue queue;
     private final TrackerProperties props;
     private final Fingerprinter fingerprinter;
+    private final BudgetTracker budgets;
+    private final AgentDirectory agentDirectory;
+    private final io.micrometer.core.instrument.Counter blocked;
 
     public ProxyService(ProviderRegistry providers, ProjectKeyService projectKeys, WebClient upstreamWebClient,
-            UsageEventQueue queue, TrackerProperties props) {
+            UsageEventQueue queue, TrackerProperties props, BudgetTracker budgets, AgentDirectory agentDirectory,
+            io.micrometer.core.instrument.MeterRegistry registry) {
         this.providers = providers;
         this.projectKeys = projectKeys;
         this.upstream = upstreamWebClient;
         this.queue = queue;
         this.props = props;
         this.fingerprinter = props.fingerprintEnabled() ? new Fingerprinter(props.fingerprintMask()) : null;
+        this.budgets = budgets;
+        this.agentDirectory = agentDirectory;
+        this.blocked = io.micrometer.core.instrument.Counter.builder("tracker.requests.blocked")
+                .description("Proxy calls refused with 429 because an enforced budget was exceeded").register(registry);
     }
 
     /** Thrown when an uncached project key cannot be checked because the database is unavailable. */
@@ -167,6 +177,17 @@ public class ProxyService {
                 recording = new Recording(projectId, provider.key(), ep, info.model(), attribution, startNanos);
             }
         }
+        // Enforcement, before anything is forwarded: from memory only (budget spend and the agent directory).
+        if (projectId != null && budgets.hasEnforced(projectId)) {
+            RequestAttribution attribution = recording != null ? recording.attribution
+                    : RequestAttribution.resolve(request.getHeaders(), route.agentName(), () -> null);
+            UUID agentId = agentDirectory.find(projectId, attribution.agent()).orElse(null);
+            Optional<BudgetTracker.Block> block = budgets.blocking(projectId, agentId);
+            if (block.isPresent()) {
+                blocked.increment();
+                return ProxyErrors.budgetExceeded(response, blockMessage(block.get()), block.get().budget().id());
+            }
+        }
         boolean parseResponse = recording != null;
         byte[] sent = outgoing;
 
@@ -195,6 +216,16 @@ public class ProxyService {
                             timeout ? "upstream_timeout" : "upstream_unavailable",
                             timeout ? "Upstream did not respond in time" : "Could not reach upstream provider");
                 });
+    }
+
+    private static String blockMessage(BudgetTracker.Block block) {
+        var b = block.budget();
+        String scope = b.agentId() == null ? "this project" : "this agent";
+        String period = b.period().equals("day") ? "daily" : "monthly";
+        return "The " + period + " budget of $" + b.limitUsd().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                + " for " + scope + " is exceeded ($" + block.spentUsd().setScale(2, java.math.RoundingMode.HALF_UP)
+                .toPlainString() + " spent). Calls are refused until the " + (b.period().equals("day") ? "day" : "month")
+                + " ends or the budget is raised. The request was not sent to the provider.";
     }
 
     private Mono<Void> relay(ServerHttpResponse response, ClientResponse upstreamResponse, Recording rec) {
