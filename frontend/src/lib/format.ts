@@ -133,3 +133,14 @@ export function providerLabel(provider: string): string {
   if (provider === 'anthropic') return 'Anthropic'
   return provider
 }
+
+/**
+ * A short model list for a table cell: the first `max` names (the API lists them by cost, highest first) and the
+ * rest, which the cell shows as "+N more". Unknown models (null) are shown as "?".
+ */
+export function modelSummary(models: (string | null)[], max = 2): { shown: string[]; rest: string[] } {
+  const names = models.map((m) => m ?? '?')
+  // Don't hide a single model behind "+1 more": show it instead.
+  const cut = names.length <= max + 1 ? names.length : max
+  return { shown: names.slice(0, cut), rest: names.slice(cut) }
+}

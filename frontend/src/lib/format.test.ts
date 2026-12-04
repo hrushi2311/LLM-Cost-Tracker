@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentLabel, ago, change, compact, count, dateRange, duration, limit, money, percent } from './format'
+import { agentLabel, ago, change, compact, count, dateRange, duration, limit, modelSummary, money, percent } from './format'
 
 describe('money', () => {
   it('shows cents for a dollar or more', () => {
@@ -68,5 +68,19 @@ describe('agentLabel', () => {
     expect(agentLabel({ name: 'agent-a3f9', displayName: 'Email drafter' })).toBe('Email drafter')
     expect(agentLabel({ name: 'summary-agent' })).toBe('summary-agent')
     expect(agentLabel({ name: null })).toBe('(deleted agent)')
+  })
+})
+
+describe('modelSummary', () => {
+  it('shows two models and folds the rest into "+N more"', () => {
+    expect(modelSummary(['a', 'b', 'c', 'd', 'e'])).toEqual({ shown: ['a', 'b'], rest: ['c', 'd', 'e'] })
+  })
+  it('never hides just one model', () => {
+    expect(modelSummary(['a', 'b', 'c'])).toEqual({ shown: ['a', 'b', 'c'], rest: [] })
+    expect(modelSummary(['a'])).toEqual({ shown: ['a'], rest: [] })
+    expect(modelSummary([])).toEqual({ shown: [], rest: [] })
+  })
+  it('shows unknown models as ?', () => {
+    expect(modelSummary([null, 'b'])).toEqual({ shown: ['?', 'b'], rest: [] })
   })
 })

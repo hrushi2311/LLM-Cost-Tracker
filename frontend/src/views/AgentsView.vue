@@ -6,7 +6,7 @@ import type { AgentView, Agents, BudgetView } from '../api/types'
 import AgentName from '../components/AgentName.vue'
 import BudgetMeter from '../components/BudgetMeter.vue'
 import RangePicker from '../components/RangePicker.vue'
-import { SOURCE_LABELS, agentLabel, compact, count, dateRange, dateTime, limit, money, percent } from '../lib/format'
+import { SOURCE_LABELS, agentLabel, compact, modelSummary, count, dateRange, dateTime, limit, money, percent } from '../lib/format'
 import { fromDate, parseDays, type RangeDays } from '../lib/range'
 import { colorOf, loadAgents, state } from '../state'
 
@@ -180,8 +180,15 @@ onMounted(async () => {
                   {{ SOURCE_LABELS[a.source] }}
                 </span>
               </td>
-              <td class="models mono small" :title="a.models.map((m) => m.model).join(', ')">
-                {{ a.models.map((m) => m.model ?? '?').join(', ') || '—' }}
+              <td class="models small">
+                <template v-for="ms in [modelSummary(a.models.map((m) => m.model))]" :key="a.id">
+                  <span class="mono">{{ ms.shown.join(', ') || '—' }}</span>
+                  <span v-if="ms.rest.length" class="chip more" tabindex="0"
+                    :aria-label="`and ${ms.rest.length} more: ${ms.rest.join(', ')}`">
+                    +{{ ms.rest.length }} more
+                    <span class="more-list mono" role="tooltip">{{ ms.rest.join(', ') }}</span>
+                  </span>
+                </template>
               </td>
               <td class="r num">{{ count(a.requests) }}</td>
               <td class="r num">{{ compact(a.inputTokens + a.cacheReadTokens + a.cacheWriteTokens) }} / {{ compact(a.outputTokens) }}</td>
@@ -307,7 +314,11 @@ onMounted(async () => {
 .search { width: 220px; }
 .range { margin: -12px 0 12px; }
 .flush { padding: 4px 8px; }
-.models { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.models { white-space: nowrap; }
+.more { position: relative; margin-left: 6px; cursor: default; }
+.more-list { display: none; position: absolute; z-index: 5; left: 0; top: calc(100% + 6px); background: var(--text); color: #fff;
+  padding: 8px 10px; border-radius: 8px; font-size: 12px; white-space: normal; width: max-content; max-width: 320px; }
+.more:hover .more-list, .more:focus-visible .more-list { display: block; }
 .strong { font-weight: 600; }
 .detail { margin-top: 16px; display: grid; gap: 18px; }
 .detail-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
