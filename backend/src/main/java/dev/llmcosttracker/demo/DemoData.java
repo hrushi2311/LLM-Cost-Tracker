@@ -22,8 +22,9 @@ import java.util.function.Consumer;
 
 /**
  * Generates realistic-looking demo traffic for one project: four agents (two discovered by URL path, one by header,
- * one by system-prompt fingerprint that appears a week in), four models, multi-call runs, standalone calls, a few
- * upstream errors and incomplete streams, a weekday/daytime rhythm and gentle growth. Deterministic for a seed.
+ * one by system-prompt fingerprint that appears a week in), four priced models and one unpriced one
+ * ({@value #UNPRICED_MODEL}), multi-call runs, standalone calls, a few upstream errors and incomplete streams, a
+ * weekday/daytime rhythm and gentle growth. Deterministic for a seed.
  *
  * <p>Costs come from the price table when it has a row for the model; otherwise from {@link #ILLUSTRATIVE_RATES},
  * which are round placeholder numbers for screenshots and UI work, not provider prices.
@@ -41,6 +42,12 @@ final class DemoData {
     static final String FINGERPRINT = sha256("You are a helpful assistant that drafts follow-up emails for support "
             + "tickets. Be concise and friendly.");
 
+    /**
+     * A made-up model with no price anywhere (not in the seed file, not in {@link #ILLUSTRATIVE_RATES}), so the demo
+     * shows an unpriced model in Settings, ready for "Add price" and a recompute.
+     */
+    static final String UNPRICED_MODEL = "acme-preview-1";
+
     static final List<AgentSpec> AGENTS = List.of(
             new AgentSpec("summary-agent", "path", null, 0.27,
                     new String[] {"gpt-4o", "claude-sonnet-5-5"}, new double[] {0.55, 0.45}, 4200, 600),
@@ -48,7 +55,8 @@ final class DemoData {
                     new String[] {"claude-sonnet-5-5", "gpt-4o", "claude-haiku-5-5"}, new double[] {0.6, 0.3, 0.1},
                     4500, 400),
             new AgentSpec("triage-agent", "path", null, 0.40,
-                    new String[] {"gpt-4o-mini", "claude-haiku-5-5"}, new double[] {0.7, 0.3}, 1800, 120),
+                    new String[] {"gpt-4o-mini", "claude-haiku-5-5", UNPRICED_MODEL}, new double[] {0.67, 0.28, 0.05},
+                    1800, 120),
             new AgentSpec("agent-" + FINGERPRINT.substring(0, 4), "fingerprint", FINGERPRINT, 0.10,
                     new String[] {"gpt-4o"}, new double[] {1.0}, 900, 350));
 

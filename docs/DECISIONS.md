@@ -221,3 +221,56 @@ Choices made where SPEC.md was ambiguous or had to be adapted. Newest last.
   - *Set budget* has a "Block calls once the budget is exceeded" option.
   - *Spend figures:* the dashboard keeps reading spend from the database (exact, at any time), not from the in-memory copy, which only drives alerts and enforcement.
 - **Test infrastructure:** the shared Postgres test container gets up to 3 minutes to start, instead of Testcontainers' 60 s default, after a slow Docker host timed out locally.
+
+## Milestone 8 – Prices and export
+
+- **Where the seed prices come from.**
+  - *Pages:* opened on 2026-12-07 during this session: OpenAI's https://platform.openai.com/docs/pricing, which redirects to https://developers.openai.com/api/docs/pricing, and Anthropic's https://platform.claude.com/docs/en/about-claude/pricing.
+  - *Transcription:* every figure was copied from those pages, none from memory. Each row records `source_url` and `checked_on`.
+  - *Anthropic model IDs:* the pricing page lists display names only, so the API IDs come from the official models overview (`claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) and from the model IDs page's examples (`claude-opus-4-6`, `-4-7`, `-4-8`, `claude-opus-5`, `claude-sonnet-4-6`, `claude-sonnet-5`, `claude-haiku-4-5` / `claude-haiku-4-5-20251001`).
+  - *Left out:* models whose price is on the page but whose API ID is not on any official page opened: Mythos 5.2, 5.1 and 5 (limited availability), Fable 5.1, Fable 5, Opus 4.5, 4.1, 4, Sonnet 4.5 and 4. The seed file lists them too, so users can add them by hand. A second, full read of the models overview the same day confirmed it: its "All models" table lists these models without an ID column, and only Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 have IDs on that page.
+- **Which price columns.**
+  - *Tier:* the standard tier only.
+  - *OpenAI:* `cache_read` is "Cached input". A "-" on the page (the -pro models) means no cached price, so the column is left empty and the tracker charges cached tokens at the input price. OpenAI does not charge for cache writes and never reports cache-write tokens, so `cache_write` is empty.
+  - *Anthropic:* `cache_read` is "Cache hits and refreshes" and `cache_write` is "5m cache writes", as asked. The 1-hour write price is not stored (README, Known limitations).
+  - *Long context:* gpt-5.4 and later have short- and long-context prices (above 272K input tokens), and Claude Haiku 5.5 has two prompt-length rows (up to and over 100K tokens). The seed uses the lower, standard row, and the README lists this.
+- **`effective_from: 2000-01-01` ("baseline").**
+  - *Why:* the pages show today's price, not when it started. Seeding from the check date would leave every earlier call unpriced, and a recompute could never fill them.
+  - *Meaning:* the first seeded price applies to all earlier calls, and Settings shows such rows as "Baseline". A later change to the seed file adds a row with the date of the change. Shipped rows are never edited, because insert-if-absent would ignore the edit.
+- **Prefix rows and dated snapshots.**
+  - *The problem with the spec's rule:* SPEC.md says the longest stored name that is a prefix of the model matches. With real prices loaded, that rule misprices other models. `gpt-4.1` would price `gpt-4.1-nano`, `o3` would price `o3-mini`, and `claude-opus-5` would price a future `claude-opus-5-6`. Such a model would get a wrong cost instead of showing as unpriced, which defeats the "unpriced models are highlighted" flow.
+  - *The narrower rule:* a stored name matches a longer model name only when the remainder is a dated snapshot suffix: `-YYYY-MM-DD` (OpenAI), `-YYYYMMDD` (Anthropic) or `-MMDD` (older OpenAI names). This keeps the spec's own example (`gpt-4o-2024-08-06` matches `gpt-4o`).
+  - *Prefix rows:* the base-name row of a model with dated snapshots is its prefix row. The dated names listed on the official pages are recorded in that row's `snapshots` field, and a test resolves each of them to its row.
+- **Seed loading.**
+  - *When:* `SeedPrices` runs when the application context starts, after Flyway, because JdbcTemplate waits for migrations. The server does not accept traffic before then.
+  - *How:* `INSERT … ON CONFLICT (provider, model, effective_from) DO NOTHING` per row. A row that exists stays exactly as it is, seed or user, whatever its values. Tests cover a seeded row edited in place, a user row under a seed row's key, and a later user row for a seeded model; all three survive a restart.
+  - *Parsing:* YAML numbers and dates are read as strings and become `BigDecimal` and `LocalDate`, never doubles. A malformed seed file, with a duplicate key, a negative price, too many decimals or a non-https source, stops startup. The file ships in the jar and is tested, so that means a broken build.
+  - *SnakeYAML:* the YAML parser is part of `spring-boot-starter`, which already parses `application.yml`. No dependency was added.
+- **Recompute runs in the background, with progress.**
+  - *API:* `POST /api/prices/recompute` now starts the job and answers 202 with the progress, and `GET` returns it (state, total, examined, updated, still unpriced). Before, the POST blocked until the end. A second start while one runs gets 409.
+  - *Safe under traffic:* the job counts and walks only events up to the highest id at its start, in id order, 5,000 per batch. Each batch is one short `UPDATE … FROM unnest(ids, costs)` that touches only `cost_usd`.
+    - *Later events:* events written meanwhile are priced by the batch writer, which reloads the price table for every batch, so they already use the new price.
+    - *The walk ends:* unpriced traffic keeps arriving, but the walk stops at its starting id.
+    - *Test:* a thread writes priced and unpriced calls through the real batch writer for the whole run. The test checks that all 12,001 old events and every new one end up priced, that the job ends, and that a second start gets 409.
+  - *Budgets:* spend changes when costs are filled in, so the budget tracker reloads at the end, and an alert fires if a budget has now crossed its line.
+  - *Progress:* the job is one at a time per instance and kept in memory. A restart loses it, but not the work already done: every finished batch is committed, and running it again continues where it stopped.
+- **Settings screen.**
+  - *Unpriced models:* highlighted at the top, with calls, first and last seen, and an "Add price" button. The dialog is prefilled with the model and, as its start date, the day the model was first seen, so the recompute covers all of its calls.
+  - *Recompute:* a button with a progress bar.
+  - *Price table:* searchable, with the source of each row (Seed or Added here).
+  - *Budgets:* create, edit and delete, for the project or any agent.
+  - *Webhook:* "Send test alert".
+  - *From Overview:* an unpriced model in "Cost by model" links straight to the dialog.
+- **Demo data has one unpriced model.**
+  - *Why:* `--seed-demo` used to price every call, so the acceptance flow had nothing to show. Now about 5% of triage-agent calls use `acme-preview-1`, a made-up name that has no price anywhere.
+  - *Smoke test:* the Playwright test adds its price from Overview's link, recomputes, and checks that "0 still unpriced" appears and that the Unpriced models section has disappeared.
+- **CSV export.**
+  - *Streaming:* unchanged, a server-side cursor (fetch size 1,000) written as it is read. A new test reads only the first chunk of a 200,000-row export, cancels, and checks that the database connection returns to the pool.
+  - *Formula injection:* covers every text cell. That is agent name, the new `agent_display_name` column (typed by users), run ID, model, provider, endpoint and tags. A cell starting with `=`, `+`, `-`, `@`, tab or CR gets an apostrophe and is always quoted, as OWASP recommends.
+  - *Tags:* exported as one JSON object cell, which starts with `{`.
+  - *Test:* covers each dangerous first character in each user-controlled column, parsing the CSV back with an RFC 4180 reader.
+- **Secret scan.**
+  - *Scan:* gitleaks v8.30.1 (official image `ghcr.io/gitleaks/gitleaks`) was run over the whole history (`--log-opts=--all`, 29 commits). It scanned 25; the other four are three empty merges and a commit with only PNG screenshots.
+  - *Finding:* one, `generic-api-key` on `trk_9f8e7d6c5b4a` in `RedactingMessageConverterTest`. That is a made-up key, there to prove the log filter masks keys, so it is recorded by fingerprint in `.gitleaksignore`.
+  - *Result:* with that one ignored, the history and the milestone 8 changes have no findings.
+- **Flaky alert-order assertion (milestone 7 test).** Threshold and exceeded alerts are separate asynchronous POSTs, so under load they can reach the webhook in either order. `BudgetAlertsIntegrationTest` now finds each alert by `kind` instead of by arrival order. Delivery itself is unchanged.

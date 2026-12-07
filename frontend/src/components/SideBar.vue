@@ -12,6 +12,7 @@ const links = [
   { to: '/agents', label: 'Agents', icon: 'bot' },
   { to: '/runs', label: 'Runs', icon: 'list' },
   { to: '/connect', label: 'Connect app', icon: 'plug' },
+  { to: '/settings', label: 'Settings', icon: 'gear' },
 ] as const
 
 const statusLine = computed(() => {

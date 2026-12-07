@@ -220,3 +220,41 @@ export interface AlertView {
   enforce: boolean
   createdAt: string
 }
+
+/** A row of the price table, USD per million tokens (decimal strings). */
+export interface PriceView {
+  provider: string
+  model: string
+  effectiveFrom: string
+  inputPerMtok: string
+  outputPerMtok: string
+  cacheReadPerMtok?: string | null
+  cacheWritePerMtok?: string | null
+  source: 'seed' | 'user'
+}
+
+/** A model seen in events with no matching price. firstSeen is the UTC date of its oldest unpriced event. */
+export interface UnpricedModel {
+  provider: string
+  model: string
+  events: number
+  firstSeen: string
+  lastSeen: string
+}
+
+export interface Prices {
+  prices: PriceView[]
+  unpriced: UnpricedModel[]
+}
+
+export interface RecomputeProgress {
+  state: 'idle' | 'running' | 'done' | 'failed'
+  all: boolean
+  total: number
+  examined: number
+  updated: number
+  stillUnpriced: number
+  startedAt?: string | null
+  finishedAt?: string | null
+  error?: string | null
+}

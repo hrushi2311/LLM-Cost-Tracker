@@ -33,15 +33,29 @@ public class PricesController {
     public record PriceView(String provider, String model, LocalDate effectiveFrom, String inputPerMtok,
             String outputPerMtok, String cacheReadPerMtok, String cacheWritePerMtok, String source) {}
 
-    /** A model seen in events without a matching price. */
-    public record UnpricedModel(String provider, String model, long events) {}
+    /**
+     * A model seen in events without a matching price. {@code firstSeen} is the UTC date of its oldest unpriced
+     * event: a price effective from that date covers all of them once recomputed.
+     */
+    public record UnpricedModel(String provider, String model, long events, LocalDate firstSeen,
+            java.time.Instant lastSeen) {}
 
     public record Prices(List<PriceView> prices, List<UnpricedModel> unpriced) {}
 
     public record PriceRequest(String provider, String model, LocalDate effectiveFrom, BigDecimal inputPerMtok,
             BigDecimal outputPerMtok, BigDecimal cacheReadPerMtok, BigDecimal cacheWritePerMtok) {}
 
-    public record RecomputeResult(long examined, long updated, long stillUnpriced) {}
+    /** Progress of the running (or last) recompute; {@code state} is idle, running, done or failed. */
+    public record RecomputeView(String state, boolean all, java.time.Instant from, java.time.Instant to, long total,
+            long examined, long updated, long stillUnpriced, java.time.Instant startedAt,
+            java.time.Instant finishedAt, String error) {
+
+        static RecomputeView of(PriceRecompute.Progress p) {
+            return new RecomputeView(p.state().name().toLowerCase(java.util.Locale.ROOT), p.all(), p.from(), p.to(),
+                    p.total(), p.examined(), p.updated(), p.stillUnpriced(), p.startedAt(), p.finishedAt(),
+                    p.error());
+        }
+    }
 
     private final JdbcTemplate jdbc;
     private final ProviderRegistry providers;
@@ -68,10 +82,13 @@ public class PricesController {
                                 Money.price(rs.getBigDecimal(4)), Money.price(rs.getBigDecimal(5)),
                                 Money.price(rs.getBigDecimal(6)), Money.price(rs.getBigDecimal(7)), rs.getString(8))),
                 // Uses the ue_unpriced partial index. Events without a model have nothing to price.
-                jdbc.query("SELECT provider, model, count(*) FROM usage_event "
+                jdbc.query("SELECT provider, model, count(*), min(created_at), max(created_at) FROM usage_event "
                                 + "WHERE cost_usd IS NULL AND model IS NOT NULL GROUP BY provider, model "
                                 + "ORDER BY 3 DESC, provider, model",
-                        (rs, i) -> new UnpricedModel(rs.getString(1), rs.getString(2), rs.getLong(3)))));
+                        (rs, i) -> new UnpricedModel(rs.getString(1), rs.getString(2), rs.getLong(3),
+                                rs.getObject(4, java.time.OffsetDateTime.class).atZoneSameInstant(
+                                        java.time.ZoneOffset.UTC).toLocalDate(),
+                                rs.getObject(5, java.time.OffsetDateTime.class).toInstant()))));
     }
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -108,15 +125,22 @@ public class PricesController {
     }
 
     /**
-     * Re-prices events with no cost; with {@code all=true}, every event in {@code from}/{@code to} (default: the
-     * last 14 days). 409 if a recompute is already running.
+     * Starts re-pricing events with no cost in the background; with {@code all=true}, every event in
+     * {@code from}/{@code to} (default: the last 14 days). 202 with the progress, which GET then reports; 409 if a
+     * recompute is already running.
      */
     @PostMapping("/recompute")
-    public Mono<RecomputeResult> recompute(@RequestParam(defaultValue = "false") boolean all,
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public Mono<RecomputeView> recompute(@RequestParam(defaultValue = "false") boolean all,
             @RequestParam(required = false) String from, @RequestParam(required = false) String to) {
         TimeRange r = TimeRange.parse(from, to, clock.instant(), props.timezone());
-        return Blocking.call(() -> recompute.run(all, r.from(), r.to())
-                .map(x -> new RecomputeResult(x.examined(), x.updated(), x.stillUnpriced()))
+        return Mono.fromSupplier(() -> recompute.start(all, r.from(), r.to())
+                .map(RecomputeView::of)
                 .orElseThrow(() -> ApiException.conflict("A recompute is already running")));
+    }
+
+    @GetMapping("/recompute")
+    public Mono<RecomputeView> recomputeProgress() {
+        return Mono.fromSupplier(() -> RecomputeView.of(recompute.progress()));
     }
 }

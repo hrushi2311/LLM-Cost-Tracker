@@ -42,6 +42,30 @@ class PricingTest {
     }
 
     @Test
+    void prefixMatchesOnlyDatedSnapshotsNotOtherModels() {
+        PriceTable t = new PriceTable(List.of(
+                price("openai", "gpt-4.1", "2024-01-01", "2", "8", null, null),
+                price("openai", "o3", "2024-01-01", "2", "8", null, null),
+                price("anthropic", "claude-opus-5", "2024-01-01", "5", "25", null, null),
+                price("anthropic", "claude-haiku-4-5", "2024-01-01", "1", "5", null, null)));
+        // Dated snapshots: -YYYY-MM-DD (OpenAI), -YYYYMMDD (Anthropic), -MMDD (older OpenAI names).
+        assertThat(t.find("openai", "gpt-4.1-2025-04-14", TODAY)).get().extracting(ModelPrice::model)
+                .isEqualTo("gpt-4.1");
+        assertThat(t.find("anthropic", "claude-haiku-4-5-20251001", TODAY)).get().extracting(ModelPrice::model)
+                .isEqualTo("claude-haiku-4-5");
+        assertThat(t.find("openai", "o3-0416", TODAY)).get().extracting(ModelPrice::model).isEqualTo("o3");
+        // Different models that merely share a prefix stay unpriced instead of getting a wrong price.
+        assertThat(t.find("openai", "gpt-4.1-nano", TODAY)).isEmpty();
+        assertThat(t.find("openai", "o3-mini", TODAY)).isEmpty();
+        assertThat(t.find("openai", "o3-deep-research-2025-06-26", TODAY)).isEmpty();
+        assertThat(t.find("anthropic", "claude-opus-5-5", TODAY)).isEmpty();
+        assertThat(t.find("anthropic", "claude-opus-5-6", TODAY)).isEmpty();
+        assertThat(t.find("anthropic", "claude-haiku-4-5-2025100", TODAY)).isEmpty(); // 7 digits: not a date
+        assertThat(PriceTable.isSnapshotOf("gpt-4o-2024-08-06", "gpt-4o")).isTrue();
+        assertThat(PriceTable.isSnapshotOf("gpt-4o", "gpt-4o")).isFalse();
+    }
+
+    @Test
     void latestRowInEffectOnTheEventDateWins() {
         assertThat(table.find("openai", "gpt-4o", TODAY)).get()
                 .extracting(ModelPrice::inputPerMtok).isEqualTo(new BigDecimal("2"));

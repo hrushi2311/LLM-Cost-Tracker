@@ -5,6 +5,7 @@ import AgentsView from './views/AgentsView.vue'
 import RunsView from './views/RunsView.vue'
 import ConnectView from './views/ConnectView.vue'
 import NewProjectView from './views/NewProjectView.vue'
+import SettingsView from './views/SettingsView.vue'
 import { restoreSession, state } from './state'
 
 // Hash history: the server serves only index.html at "/", so deep links need no server-side routes.
@@ -17,6 +18,7 @@ export const router = createRouter({
     { path: '/agents/:agentId?', name: 'agents', component: AgentsView, meta: { title: 'Agents' } },
     { path: '/runs/:runId?', name: 'runs', component: RunsView, meta: { title: 'Runs' } },
     { path: '/connect', name: 'connect', component: ConnectView, meta: { title: 'Connect app' } },
+    { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },
     { path: '/new-project', name: 'new-project', component: NewProjectView, meta: { title: 'New project' } },
     { path: '/:pathMatch(.*)*', redirect: '/overview' },
   ],

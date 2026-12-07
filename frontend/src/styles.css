@@ -106,7 +106,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .segmented button[aria-pressed='true'] { background: var(--text); color: #fff; }
 
 label { font-size: 13px; font-weight: 500; display: block; margin-bottom: 6px; }
-input[type='text'], input[type='password'], input[type='search'], input[type='number'], select {
+input[type='text'], input[type='password'], input[type='search'], input[type='number'], input[type='date'], select {
   font: inherit; width: 100%; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 9px;
   background: var(--card); color: var(--text);
 }

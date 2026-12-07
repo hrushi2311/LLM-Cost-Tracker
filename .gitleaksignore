@@ -1,0 +1,5 @@
+# gitleaks findings reviewed and accepted as not secrets. One fingerprint per line (commit:file:rule:line).
+#
+# RedactingMessageConverterTest: "trk_9f8e7d6c5b4a" is a made-up project key used to prove the log filter masks
+# keys. It never worked anywhere (real keys are trk_ + 43 random characters and stored only as hashes).
+8386df05fc5df440bff76965271e1aee63c011a2:backend/src/test/java/dev/llmcosttracker/config/RedactingMessageConverterTest.java:generic-api-key:16

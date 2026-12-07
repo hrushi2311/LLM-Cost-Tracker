@@ -224,7 +224,8 @@ const topAgents = computed(() =>
                 <tr v-for="m in models?.models ?? []" :key="m.provider + '/' + m.model">
                   <td>
                     <span class="mono">{{ m.model ?? '(unknown)' }}</span>
-                    <span v-if="m.unpriced" class="chip warn" title="No price for this model yet">unpriced</span>
+                    <RouterLink v-if="m.unpriced && m.model" class="chip warn" :to="{ name: 'settings', query: { add: `${m.provider}/${m.model}` } }"
+                      :title="`No price for this model yet. Add one in Settings`">unpriced · add price</RouterLink>
                     <p class="muted small">{{ providerLabel(m.provider) }}</p>
                   </td>
                   <td class="r num">{{ count(m.requests) }}</td>

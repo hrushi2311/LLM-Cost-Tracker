@@ -46,11 +46,11 @@ class ExportStatusAndDemoApiTest extends ApiTestBase {
         String[] lines = result.getResponseBody().split("\r\n");
 
         assertThat(lines).hasSize(3); // header + 2 rows in the range
-        assertThat(lines[0]).startsWith("created_at,agent,agent_source,run_id,provider");
-        assertThat(lines[1]).isEqualTo("2026-11-19T10:00:00Z,refund-agent,header,"
+        assertThat(lines[0]).startsWith("created_at,agent,agent_display_name,agent_source,run_id,provider");
+        assertThat(lines[1]).isEqualTo("2026-11-19T10:00:00Z,refund-agent,,header,"
                 + "\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\",openai,chat.completions,gpt-4o,10,5,2,0,0,"
                 + "0.00012345,false,false,200,321,");
-        assertThat(lines[2]).isEqualTo("2026-11-19T11:00:00Z,refund-agent,header,,anthropic,chat.completions,"
+        assertThat(lines[2]).isEqualTo("2026-11-19T11:00:00Z,refund-agent,,header,,anthropic,chat.completions,"
                 + "claude-sonnet-5-5,1,1,0,0,0,,false,false,529,50,\"{\"\"env\"\": \"\"prod\"\"}\"");
     }
 
@@ -96,7 +96,7 @@ class ExportStatusAndDemoApiTest extends ApiTestBase {
     }
 
     @Test
-    void demoSeedHasFourAgentsFourModelsRunsErrorsAndIncompleteStreams() {
+    void demoSeedHasFourAgentsFiveModelsOneUnpricedRunsErrorsAndIncompleteStreams() {
         DemoSeeder.Result r = seeder.seed("demo", 5_000, 30, 42L);
 
         assertThat(r.events()).isBetween(5_000L, 5_015L);
@@ -105,7 +105,7 @@ class ExportStatusAndDemoApiTest extends ApiTestBase {
                 r.projectId())).containsExactlyInAnyOrder("path", "header", "path", "fingerprint");
         assertThat(jdbc.queryForList("SELECT DISTINCT model FROM usage_event WHERE project_id = ?", String.class,
                 r.projectId())).containsExactlyInAnyOrder("gpt-4o", "gpt-4o-mini", "claude-sonnet-5-5",
-                "claude-haiku-5-5");
+                "claude-haiku-5-5", "acme-preview-1");
         Map<String, Object> stats = jdbc.queryForMap("""
                 SELECT count(DISTINCT run_id) AS runs, count(*) FILTER (WHERE status_code >= 400) AS errors,
                        count(*) FILTER (WHERE incomplete) AS incomplete, count(*) FILTER (WHERE run_id IS NULL) AS solo,
@@ -117,7 +117,10 @@ class ExportStatusAndDemoApiTest extends ApiTestBase {
         assertThat((Long) stats.get("errors")).isBetween(5L, 60L);
         assertThat((Long) stats.get("incomplete")).isBetween(5L, 120L);
         assertThat((Long) stats.get("solo")).isGreaterThan(200); // calls outside any run
-        assertThat((Long) stats.get("unpriced")).isZero(); // illustrative rates cover all four models
+        // Only the made-up preview model is unpriced (on purpose, for Settings); the rest are priced.
+        assertThat((Long) stats.get("unpriced")).isBetween(20L, 200L)
+                .isEqualTo(jdbc.queryForObject("SELECT count(*) FROM usage_event WHERE project_id = ? "
+                        + "AND model = 'acme-preview-1'", Long.class, r.projectId()));
         // The fingerprint agent first shows up a week in, so the dashboard has a "new agent" moment.
         Instant fpFirst = jdbc.queryForObject("SELECT first_seen FROM agent WHERE project_id = ? AND source = 'fingerprint'",
                 java.sql.Timestamp.class, r.projectId()).toInstant();

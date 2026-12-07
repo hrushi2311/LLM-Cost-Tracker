@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ name: 'grid' | 'bot' | 'list' | 'plug' }>()
+defineProps<{ name: 'grid' | 'bot' | 'list' | 'plug' | 'gear' }>()
 </script>
 
 <template>
@@ -14,6 +14,9 @@ defineProps<{ name: 'grid' | 'bot' | 'list' | 'plug' }>()
     </template>
     <template v-else-if="name === 'list'">
       <path d="M5 7h14M5 12h10M5 17h7" />
+    </template>
+    <template v-else-if="name === 'gear'">
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" />
     </template>
     <template v-else>
       <path d="M9 4v5M15 4v5M7 9h10v3a5 5 0 0 1-10 0V9zM12 17v3" />

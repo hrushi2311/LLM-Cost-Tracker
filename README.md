@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted LLM cost tracker that discovers your agents automatically. One container plus Postgres, any language, no SDK.
 
-> **Status: milestone 7 of 9.** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard (Overview, Agents, Runs, Connect app) runs at http://localhost:8080. Budgets alert and can block calls. Seeded prices come next.
+> **Status: milestone 8 of 9.** The proxy forwards OpenAI, Anthropic and custom OpenAI-compatible traffic, records tokens and cost for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages (streaming and non-streaming), and attributes every call to an agent and an optional run. The dashboard (Overview, Agents, Runs, Connect app, Settings) runs at http://localhost:8080. Budgets alert and can block calls. Prices for current OpenAI and Anthropic models ship with the app and can be edited in Settings. The 0.1.0 release comes next.
 
 ![Overview](docs/screenshots/milestone-6/2-overview.png) See [SPEC.md](SPEC.md) for the full design and build order.
 
@@ -135,9 +135,26 @@ All other paths are forwarded unchanged and not recorded. For each recorded call
 
 Token counts are normalised so the same columns mean the same thing for every provider. OpenAI reports input including cached tokens, so the cached part is subtracted. Anthropic's `input_tokens` already excludes cache reads and writes, so it is stored as reported. Reasoning and thinking tokens are already counted in output; they are stored for display and never charged twice.
 
-Cost uses the `model_price` table: the row in effect on the call's date, matching the exact model name first, then the longest stored prefix (so `gpt-4o-2024-08-06` is priced as `gpt-4o`). A model with no price is stored with a null cost and can be priced later. The price table ships empty until milestone 8, so add rows yourself for now.
+Cost uses the `model_price` table: the row in effect on the call's date, matching the exact model name first, then a dated snapshot of a stored name (so `gpt-4o-2024-08-06` and `claude-haiku-4-5-20251001` are priced as `gpt-4o` and `claude-haiku-4-5`). A model with no price is stored with a null cost and can be priced later: see [Prices](#prices).
 
-**Known limitations:** streamed Chat Completions add one extra final chunk unless you set `stream_options` yourself (see Streaming). Anthropic charges more to write a 1-hour cache entry (2× input) than a 5-minute one (1.25× input). v0.1 uses a single cache-write price per model, so 1-hour cache writes are under-costed. Batch, long-context and regional price tiers are not modelled either.
+### Prices
+
+- **Seed prices.** The app ships [`seed-prices.yaml`](backend/src/main/resources/prices/seed-prices.yaml) with the input, output, cache-read and 5-minute cache-write prices of current OpenAI and Anthropic models. They were copied from the official pricing pages ([OpenAI](https://developers.openai.com/api/docs/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing)), and each row records its source URL and the date it was checked. Prices change, so check the ones you rely on.
+- **Not seeded.** Some Anthropic models are not seeded, because the official pages give no API model ID for them: Mythos 5.2, 5.1 and 5, Fable 5.1 and 5, Opus 4.5, 4.1 and 4, and Sonnet 4.5 and 4. If you use one, add its price in Settings.
+- **Your edits are kept.** Seed rows are loaded at startup only when absent (same provider, model and date), so a restart or upgrade never overwrites a price you added or changed.
+- **Unpriced models** appear at the top of **Settings**, and next to the model on Overview, with an **Add price** button. The price's start date defaults to the day the model was first seen.
+- **A price change is a new row** with its own start date. Costs already worked out never change by themselves.
+- **Recompute** (Settings, or `POST /api/prices/recompute`) fills in the cost of calls that have none, using the price in effect on each call's day. It runs in the background in batches of 5,000, shows its progress, and is safe while traffic flows. To re-price calls that already have a cost (after correcting a wrong price), call `POST /api/prices/recompute?all=true&from=…&to=…`.
+
+**Known limitations:**
+
+- **Streaming:** streamed Chat Completions add one extra final chunk unless you set `stream_options` yourself (see Streaming).
+- **Cache writes:** Anthropic charges more to write a 1-hour cache entry (2× input) than a 5-minute one (1.25× input). v0.1 uses the 5-minute cache-write price for every cache write, so 1-hour cache writes are under-costed.
+- **Price tiers:** only standard prices are used. The following are not modelled:
+  - Batch, flex, priority and fast tiers.
+  - Long-context prices. OpenAI's gpt-5.4 and later charge more above 272K input tokens, and Claude Haiku 5.5 charges more above 100K prompt tokens. The seed file uses the lower price for both.
+  - Regional, data-residency and US-only inference uplifts (about 10%).
+- **Seed prices apply back to 2000-01-01 ("Baseline").** The pricing pages show only today's price, not when it took effect, so each seeded price is used for every earlier call too. If a provider changed a price before the date it was checked (`checked_on` in the seed file), older calls are costed at the newer price. To correct that, add the old price in Settings with the date it applied from, then run a recompute with `all=true` over the affected range.
 
 Recording happens after the response has been sent and never delays or fails a call. If the in-memory queue is full or Postgres is down, events are dropped and counted in the `tracker.events.dropped` metric.
 
@@ -158,6 +175,7 @@ Open http://localhost:8080 and sign in with `TRACKER_ADMIN_PASSWORD`.
 - **Overview:** cost (with the change against the previous period), tokens, requests and runs, with errors and incomplete calls side by side. Also the month's budget with its projection and alert marker, daily cost stacked by agent, cost by model, and agents with their budget use. A banner appears when a new fingerprint agent shows up. Ranges: 7, 14 or 30 days. Export CSV.
 - **Agents:** how each agent was discovered, its models, requests, tokens, cost and budget. Select one for cost by model and the rule that matched it. Rename, merge and set a monthly budget here.
 - **Runs:** recent runs, and for each run its cost, tokens, calls, duration, cost split by agent, and a waterfall of the calls.
+- **Settings:** unpriced models (highlighted, with a one-click Add price), recompute with a progress bar, the price table, budgets for the project or any agent, and a "Send test alert" button for the webhook.
 - **Connect app:** the base URL per provider, an agent URL builder that writes the `.env` lines as you type, the run ID header, and the project key. The key is stored only as a hash, so the full key is shown once, when you create or rotate it.
 
 Each agent keeps one colour on every screen; unnamed fingerprint agents are grey. A project with no calls yet shows the Connect steps instead of empty charts. The layout works at phone width.
@@ -192,9 +210,10 @@ curl -b jar -H 'X-CSRF-Token: Qm9…' -H 'Content-Type: application/json' -d '{"
 | GET | `/api/projects/{id}/runs/{runId}` | The run's calls in order, with offsets for a waterfall |
 | GET, POST, PUT, DELETE | `/api/projects/{id}/budgets[/{budgetId}]` | Budgets: `{"agentId"?, "period":"day"\|"month", "limitUsd", "alertPct"?, "enforce"?}` |
 | GET | `/api/projects/{id}/alerts` | The 100 most recent budget alerts |
-| GET, POST | `/api/prices` | Price rows plus models seen without a price; add a row (`source = user`) |
-| POST | `/api/prices/recompute[?all=true]` | Re-price unpriced events (or, with `all=true`, every event in the range), 5,000 at a time |
-| GET | `/api/projects/{id}/events.csv` | Streams the range's events as CSV |
+| GET, POST | `/api/prices` | Price rows plus models seen without a price (with first and last seen); add a row (`source = user`) |
+| POST | `/api/prices/recompute[?all=true]` | Starts re-pricing unpriced events (or, with `all=true`, every event in the range) in the background, 5,000 at a time; 202 with the progress, 409 if one is running |
+| GET | `/api/prices/recompute` | Progress of the running or last recompute: `state` (idle, running, done, failed), `total`, `examined`, `updated`, `stillUnpriced` |
+| GET | `/api/projects/{id}/events.csv` | Streams the range's events as CSV (see below) |
 | GET | `/api/status[?projectId=]` | Version, last event time, events dropped, queue depth |
 
 - **Ranges:** `from` and `to` take an ISO-8601 instant (`2026-11-01T00:00:00Z`) or a date (midnight in `TRACKER_TIMEZONE`). Default: the last 14 days. Day buckets and budget periods follow `TRACKER_TIMEZONE`.
@@ -204,10 +223,14 @@ curl -b jar -H 'X-CSRF-Token: Qm9…' -H 'Content-Type: application/json' -d '{"
 - **Sessions** (Spring Security) last 12 idle hours (7 days at most) and are kept in memory, so a restart signs you out. The cookie is marked `Secure` when the browser uses HTTPS.
 - **Behind a reverse proxy** (nginx, Caddy, a load balancer), list it in `TRACKER_TRUSTED_PROXIES`. Only then does the tracker believe `X-Forwarded-For` (so the login limit counts each real client, not the proxy) and `X-Forwarded-Proto` (so the cookie is `Secure` behind TLS termination). Forwarded headers from anyone else are ignored, so a client cannot dodge the login limit by inventing addresses.
 - **Budgets:** see [Budgets and alerts](#budgets-and-alerts). `POST /api/alerts/test` sends a sample alert to the webhook and reports the result.
+- **CSV export:**
+  - *Streaming:* the file is streamed from a database cursor as it is read, so any range exports in flat memory, and closing the download stops the query.
+  - *Columns:* `created_at, agent, agent_display_name, agent_source, run_id, provider, endpoint, model`, the token counts, `cost_usd` (empty when unpriced), `streamed, incomplete, status_code, latency_ms, tags` (JSON).
+  - *Formula injection:* agent names, display names, run IDs, models and tags come from your apps and users. Any of these cells that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is exported quoted, behind an apostrophe, so spreadsheets show it as text instead of running it as a formula.
 
 ### Demo data
 
-For trying the dashboard, or for screenshots, create a demo project with 30 days of made-up traffic: four agents (two by URL path, one by header, one by fingerprint that shows up a week in), four models, multi-call runs, a few upstream errors and incomplete streams, and monthly budgets.
+For trying the dashboard, or for screenshots, create a demo project with 30 days of made-up traffic: four agents (two by URL path, one by header, one by fingerprint that shows up a week in), four priced models plus one made-up model with no price (`acme-preview-1`, to try Settings → Add price), multi-call runs, a few upstream errors and incomplete streams, and monthly budgets.
 
 ```sh
 docker compose run --rm app --seed-demo              # project "demo", about 25,000 events

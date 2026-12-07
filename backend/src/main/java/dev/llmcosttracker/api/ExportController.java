@@ -32,7 +32,7 @@ import reactor.core.scheduler.Schedulers;
 @RestController
 public class ExportController {
 
-    static final String HEADER = "created_at,agent,agent_source,run_id,provider,endpoint,model,input_tokens,"
+    static final String HEADER = "created_at,agent,agent_display_name,agent_source,run_id,provider,endpoint,model,input_tokens,"
             + "output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,cost_usd,streamed,incomplete,"
             + "status_code,latency_ms,tags\r\n";
     static final int ROWS_PER_CHUNK = 500;
@@ -96,7 +96,7 @@ public class ExportController {
             c.setAutoCommit(false); // Postgres only streams with a cursor inside a transaction
             c.setReadOnly(true);
             PreparedStatement ps = c.prepareStatement("""
-                    SELECT e.created_at, a.name, a.source, e.run_id, e.provider, e.endpoint, e.model, e.input_tokens,
+                    SELECT e.created_at, a.name, a.display_name, a.source, e.run_id, e.provider, e.endpoint, e.model, e.input_tokens,
                            e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.reasoning_tokens, e.cost_usd,
                            e.streamed, e.incomplete, e.status_code, e.latency_ms, e.tags::text
                     FROM usage_event e LEFT JOIN agent a ON a.id = e.agent_id
@@ -124,25 +124,26 @@ public class ExportController {
 
     static void appendRow(StringBuilder out, ResultSet rs) throws SQLException {
         out.append(rs.getObject(1, OffsetDateTime.class).toInstant()).append(',');
-        field(out, rs.getString(2)).append(',');
-        field(out, rs.getString(3)).append(',');
-        field(out, rs.getString(4)).append(',');
-        field(out, rs.getString(5)).append(',');
-        field(out, rs.getString(6)).append(',');
-        field(out, rs.getString(7)).append(',');
-        for (int i = 8; i <= 12; i++) {
+        for (int i = 2; i <= 8; i++) { // agent, display name, source, run id, provider, endpoint, model
+            field(out, rs.getString(i)).append(',');
+        }
+        for (int i = 9; i <= 13; i++) {
             out.append(rs.getLong(i)).append(',');
         }
-        java.math.BigDecimal cost = rs.getBigDecimal(13);
+        java.math.BigDecimal cost = rs.getBigDecimal(14);
         out.append(cost == null ? "" : cost.toPlainString()).append(',');
-        out.append(rs.getBoolean(14)).append(',').append(rs.getBoolean(15)).append(',');
-        out.append(rs.getInt(16)).append(',').append(rs.getInt(17)).append(',');
-        field(out, rs.getString(18)).append("\r\n");
+        out.append(rs.getBoolean(15)).append(',').append(rs.getBoolean(16)).append(',');
+        out.append(rs.getInt(17)).append(',').append(rs.getInt(18)).append(',');
+        field(out, rs.getString(19)).append("\r\n");
     }
 
     /**
-     * RFC 4180 quoting, plus a guard against spreadsheet formula injection: run ids and tags come from request
-     * headers, so a value starting with {@code = + - @}, tab or CR is prefixed with an apostrophe.
+     * RFC 4180 quoting, plus a guard against spreadsheet formula injection (OWASP "CSV Injection"). Every text cell
+     * goes through here: agent names (from headers or paths), display names (typed by users), run ids, models and
+     * tags (from request headers and bodies). A value starting with {@code = + - @}, tab or carriage return is
+     * prefixed with an apostrophe and always quoted, so spreadsheets show it as text instead of evaluating it.
+     * Numbers, booleans and timestamps are written by the tracker itself and never start with those characters.
+     * Tags are exported as their JSON object, which starts with "{".
      */
     static StringBuilder field(StringBuilder out, String value) {
         if (value == null || value.isEmpty()) {
@@ -151,7 +152,7 @@ public class ExportController {
         String v = value;
         char first = v.charAt(0);
         if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
-            v = "'" + v;
+            return out.append("\"'").append(v.replace("\"", "\"\"")).append('"');
         }
         if (v.indexOf(',') >= 0 || v.indexOf('"') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0) {
             return out.append('"').append(v.replace("\"", "\"\"")).append('"');

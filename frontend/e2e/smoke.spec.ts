@@ -36,9 +36,36 @@ test('signs in and opens each screen', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Cost by model' })).toBeVisible()
   await expect(page.getByText('Proxy healthy')).toBeVisible()
   await shot(page, '2-overview')
+  const nav = page.getByRole('navigation', { name: 'Main' })
+
+  // Prices (milestone 8 acceptance): the demo's made-up model has no price. Overview links it to Settings, where it
+  // is highlighted; adding its price and recomputing fills in the cost of its old calls.
+  await nav.getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  const unpriced = page.getByRole('region', { name: /Unpriced models/ })
+  await expect(unpriced.getByRole('cell', { name: 'acme-preview-1', exact: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'claude-sonnet-5-5', exact: true }).first()).toBeVisible() // seeded prices
+  await shot(page, '8-settings-unpriced')
+  await nav.getByRole('link', { name: 'Overview' }).click()
+  await page.getByRole('link', { name: 'unpriced · add price' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Add price' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Model', exact: true })).toHaveValue('acme-preview-1')
+  await page.getByRole('textbox', { name: 'Input', exact: true }).fill('1.50')
+  await page.getByRole('textbox', { name: 'Output', exact: true }).fill('6')
+  await shot(page, '8b-settings-add-price')
+  await page.getByRole('button', { name: 'Save price' }).click()
+  await expect(page.getByRole('heading', { name: 'Add price' })).toBeHidden()
+  await expect(page.getByText(/added\. Recompute to apply it to past calls/)).toBeVisible()
+  await page.getByRole('button', { name: 'Recompute unpriced calls' }).click()
+  await expect(page.getByText(/Done: [\d,]+ calls priced, 0 still unpriced/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('progressbar', { name: 'Recompute progress' })).toHaveAttribute('aria-valuenow', '100')
+  await expect(unpriced).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /acme-preview-1/ })).toContainText('$1.50')
+  await page.getByRole('button', { name: 'Send test alert' }).click()
+  await expect(page.getByText(/No webhook is configured|Delivered|Not delivered/)).toBeVisible()
+  await shot(page, '8c-settings-recomputed')
 
   // Agents
-  const nav = page.getByRole('navigation', { name: 'Main' })
   await nav.getByRole('link', { name: 'Agents' }).click()
   await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'How it was identified' })).toBeVisible()

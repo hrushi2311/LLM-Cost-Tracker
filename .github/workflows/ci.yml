@@ -105,6 +105,13 @@ jobs:
           id=$(curl -fsS -b jar http://localhost:8080/api/projects | jq -r '.[] | select(.name=="ci-demo") | .id')
           curl -fsS -b jar "http://localhost:8080/api/projects/$id/summary?from=$(date -u -d '31 days ago' +%F)" \
             | jq -e '.requests > 1900 and (.costUsd | type) == "string" and .incomplete >= 0'
+          # Seed prices were loaded at startup; the demo's made-up model is the only unpriced one.
+          curl -fsS -b jar http://localhost:8080/api/prices \
+            | jq -e '([.prices[] | select(.source == "seed")] | length) >= 40
+                     and ([.unpriced[].model] == ["acme-preview-1"])'
+          # CSV export: header plus one line per event.
+          lines=$(curl -fsS -b jar "http://localhost:8080/api/projects/$id/events.csv?from=$(date -u -d '31 days ago' +%F)" | wc -l)
+          echo "csv lines: $lines"; [ "$lines" -gt 1900 ]
           code=$(curl -s -o /dev/null -w '%{http_code}' -b jar -X POST -H 'Content-Type: application/json' \
             -d '{"name":"no-csrf"}' http://localhost:8080/api/projects)
           echo "POST without CSRF token -> $code"; [ "$code" = "403" ]
