@@ -148,7 +148,10 @@ class BudgetAlertsIntegrationTest extends BudgetTestSupport {
 
         List<JsonNode> sent = webhookBodies(2);
         assertThat(sent).hasSize(2);
-        JsonNode threshold = sent.get(0);
+        // Each alert is its own asynchronous POST, so they may arrive in either order: look them up by kind.
+        assertThat(sent).extracting(n -> n.get("kind").asText()).containsExactlyInAnyOrder("threshold", "exceeded");
+        JsonNode threshold = sent.stream().filter(n -> n.get("kind").asText().equals("threshold")).findFirst().orElseThrow();
+        JsonNode exceeded = sent.stream().filter(n -> n.get("kind").asText().equals("exceeded")).findFirst().orElseThrow();
         assertThat(threshold.get("kind").asText()).isEqualTo("threshold");
         assertThat(threshold.get("project").asText()).isEqualTo("budgets");
         assertThat(threshold.get("agent").isNull()).isTrue();
@@ -158,8 +161,7 @@ class BudgetAlertsIntegrationTest extends BudgetTestSupport {
         assertThat(threshold.get("spent_usd").asText()).isEqualTo("8.00");
         assertThat(threshold.get("budget_id").asText()).isEqualTo(budget.toString());
         assertThat(threshold.get("text").asText()).contains("passed 80% of its $10.00 monthly budget");
-        assertThat(sent.get(1).get("kind").asText()).isEqualTo("exceeded");
-        assertThat(sent.get(1).get("text").asText()).contains("exceeded its $10.00 monthly budget");
+        assertThat(exceeded.get("text").asText()).contains("exceeded its $10.00 monthly budget");
         assertThat(RECEIVED.peek().getHeader("Content-Type")).startsWith("application/json");
     }
 
