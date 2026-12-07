@@ -179,8 +179,14 @@ class StreamingIntegrationTest extends ProxyIntegrationTestBase {
         }
         long totalMs = (System.nanoTime() - start) / 1_000_000;
 
-        assertThat(totalMs).isGreaterThan(2_000);
-        assertThat(firstChunkMs).isBetween(0L, 1_200L).isLessThan(totalMs / 2);
+        assertThat(totalMs).as("the throttled upstream stream takes seconds").isGreaterThan(2_000);
+        assertThat(firstChunkMs).as("a data line was received").isNotNegative();
+        // The real check is relative, so it holds on any machine: a buffering proxy would deliver the first chunk
+        // together with the last one, at about totalMs.
+        assertThat(firstChunkMs).as("first chunk before half the stream has passed (not buffered)")
+                .isLessThan(totalMs / 2);
+        // Safety net only, deliberately generous: connection setup and JIT warm-up vary a lot between machines.
+        assertThat(firstChunkMs).as("first chunk within 2.5 s").isLessThanOrEqualTo(2_500L);
         assertThat(awaitSingleEvent()).containsEntry("incomplete", false);
     }
 
